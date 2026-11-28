@@ -151,11 +151,6 @@ function cachedGeo(key, make) {
   if (!geoCache.has(key)) geoCache.set(key, make());
   return geoCache.get(key);
 }
-const boxGeo = (w, h, d) => cachedGeo(`box${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
-const sphereGeo = (r, ws, hs) => cachedGeo(`sph${r},${ws},${hs}`, () => new THREE.SphereGeometry(r, ws, hs));
-const box = (w, h, d, mat) => new THREE.Mesh(boxGeo(w, h, d), mat);
-const sphere = (r, mat, ws = 12, hs = 8) => new THREE.Mesh(sphereGeo(r, ws, hs), mat);
-
 function makeLine(color) {
   const line = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
@@ -203,11 +198,13 @@ function makePistol() {
   add(new THREE.BoxGeometry(0.03, 0.09, 0.04), gunPolymer, 0, -0.065, 0.005, 0.25);
   add(new THREE.BoxGeometry(0.024, 0.006, 0.06), gunPolymer, 0, -0.028, -0.04);
   add(new THREE.BoxGeometry(0.012, 0.018, 0.012), gunPolymer, 0, -0.018, -0.045);
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(0, 0.034, -0.19);
   const flash = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), muzzleFlashMat);
-  flash.position.set(0, 0.034, -0.19);
+  flash.position.copy(muzzle.position);
   flash.visible = false;
-  g.add(flash);
-  return { group: g, flash, timer: 0 };
+  g.add(muzzle, flash);
+  return { group: g, flash, muzzle, timer: 0 };
 }
 
 function makeHand() {
@@ -391,45 +388,163 @@ function playVomit() {
 }
 
 // ---------- Zombies ----------
-const skinMat = new THREE.MeshStandardMaterial({ color: 0xa9c98a, emissive: 0x2a3d18, roughness: 0.8 });
-const shirtMat = new THREE.MeshStandardMaterial({ map: loadTexture('./assets/textures/tela.png', 2), emissive: 0x1a1410, roughness: 0.9 });
-const pantsMat = new THREE.MeshStandardMaterial({ color: 0x4a5673, emissive: 0x101520, roughness: 0.9 });
-const hairMat = new THREE.MeshStandardMaterial({ color: 0x3a2e24, roughness: 1 });
-const eyeMat = new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffaa00, emissiveIntensity: 2 });
-const mouthMat = new THREE.MeshStandardMaterial({ color: 0x2a0a0a });
+const skinMat = new THREE.MeshToonMaterial({ color: 0x8fb06a, emissive: 0x1d2b10 });
+const shirtMat = new THREE.MeshToonMaterial({ map: loadTexture('./assets/textures/tela.png', 2), emissive: 0x1a1410 });
+const pantsMat = new THREE.MeshToonMaterial({ color: 0x3d4766, emissive: 0x0c1019 });
+const bootMat = new THREE.MeshToonMaterial({ color: 0x1c1714 });
+const hairMat = new THREE.MeshToonMaterial({ color: 0x2a211b });
+
+// Stylized zombie face drawn on canvas: sunken sockets, glowing eyes, torn mouth.
+function makeFaceTexture() {
+  return makeCanvasTexture(256, (g, s) => {
+    const c = s / 2;
+    g.beginPath();
+    g.arc(c, c, c, 0, Math.PI * 2);
+    g.clip();
+    const skin = g.createRadialGradient(c, c * 0.8, s * 0.1, c, c, c);
+    skin.addColorStop(0, '#a3c478');
+    skin.addColorStop(0.8, '#728f48');
+    skin.addColorStop(1, '#4a5f2e');
+    g.fillStyle = skin;
+    g.fillRect(0, 0, s, s);
+
+    g.fillStyle = '#1e1a12';
+    for (const x of [0.35, 0.65]) {
+      g.beginPath();
+      g.ellipse(s * x, s * 0.42, s * 0.12, s * 0.085, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#ffe066';
+      g.beginPath();
+      g.ellipse(s * x, s * 0.43, s * 0.06, s * 0.035, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#140c02';
+      g.beginPath();
+      g.arc(s * x, s * 0.43, s * 0.015, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#1e1a12';
+    }
+
+    g.strokeStyle = '#1a140c';
+    g.lineWidth = s * 0.025;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(s * 0.25, s * 0.31);
+    g.lineTo(s * 0.46, s * 0.36);
+    g.moveTo(s * 0.75, s * 0.31);
+    g.lineTo(s * 0.54, s * 0.36);
+    g.stroke();
+
+    g.fillStyle = '#2b3a1a';
+    g.beginPath();
+    g.ellipse(s * 0.5, s * 0.53, s * 0.02, s * 0.03, 0, 0, Math.PI * 2);
+    g.fill();
+
+    g.strokeStyle = 'rgba(70, 20, 60, 0.6)';
+    g.lineWidth = s * 0.008;
+    g.beginPath();
+    g.moveTo(s * 0.15, s * 0.6);
+    g.quadraticCurveTo(s * 0.25, s * 0.55, s * 0.3, s * 0.65);
+    g.moveTo(s * 0.85, s * 0.6);
+    g.quadraticCurveTo(s * 0.75, s * 0.55, s * 0.7, s * 0.65);
+    g.stroke();
+
+    g.fillStyle = '#3a0808';
+    g.beginPath();
+    g.ellipse(s * 0.5, s * 0.7, s * 0.2, s * 0.085, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#d8d2b0';
+    for (let i = 0; i < 5; i++) {
+      const x = s * (0.36 + i * 0.07);
+      g.fillRect(x, s * 0.65, s * 0.04, s * 0.04);
+      g.fillRect(x, s * 0.73, s * 0.04, s * 0.04);
+    }
+
+    g.strokeStyle = '#2a2218';
+    g.lineWidth = s * 0.01;
+    g.setLineDash([s * 0.02, s * 0.012]);
+    g.beginPath();
+    g.moveTo(s * 0.7, s * 0.52);
+    g.lineTo(s * 0.86, s * 0.6);
+    g.stroke();
+    g.setLineDash([]);
+
+    g.fillStyle = '#5a0a0a';
+    g.fillRect(s * 0.36, s * 0.8, s * 0.03, s * 0.1);
+  });
+}
+
+// Plane bent onto the head sphere so the face sits flush on the skull.
+const faceGeo = (() => {
+  const R = 0.172;
+  const geo = new THREE.PlaneGeometry(0.3, 0.3, 16, 16);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const a = p.getX(i) / R;
+    const b = p.getY(i) / R;
+    p.setXYZ(i, Math.sin(a) * Math.cos(b) * R, Math.sin(b) * R, Math.cos(a) * Math.cos(b) * R);
+  }
+  geo.computeVertexNormals();
+  return geo;
+})();
+const faceMat = new THREE.MeshToonMaterial({
+  map: makeFaceTexture(),
+  alphaTest: 0.5,
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -2,
+});
 const hairGeo = cachedGeo('hair', () => new THREE.SphereGeometry(0.18, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5));
 
-function limb(w, h, d, mat, px, py) {
+const Z = {
+  torso: new THREE.CylinderGeometry(0.17, 0.2, 0.62, 12),
+  pelvis: new THREE.CylinderGeometry(0.19, 0.16, 0.22, 12),
+  neck: new THREE.CylinderGeometry(0.06, 0.07, 0.14, 8),
+  head: new THREE.SphereGeometry(0.17, 16, 12),
+  joint: new THREE.SphereGeometry(0.075, 10, 8),
+  armUp: new THREE.CylinderGeometry(0.05, 0.045, 0.32, 8),
+  armLow: new THREE.CylinderGeometry(0.045, 0.035, 0.3, 8),
+  hand: new THREE.SphereGeometry(0.05, 8, 6),
+  thigh: new THREE.CylinderGeometry(0.08, 0.06, 0.42, 8),
+  shin: new THREE.CylinderGeometry(0.06, 0.05, 0.4, 8),
+  foot: new THREE.BoxGeometry(0.13, 0.09, 0.27),
+};
+
+function part(geo, mat, x, y, z = 0) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  return m;
+}
+
+function limb(px, py, pieces) {
   const pivot = new THREE.Group();
   pivot.position.set(px, py, 0);
-  const m = box(w, h, d, mat);
-  m.position.y = -h / 2;
-  pivot.add(m);
+  pivot.add(...pieces);
   return pivot;
 }
 
 function makeZombie(x, dir, zPos) {
   const g = new THREE.Group();
-  const torso = box(0.42, 0.62, 0.24, shirtMat);
-  torso.position.y = 1.2;
-  const head = sphere(0.17, skinMat, 14, 10);
-  head.scale.set(0.9, 1.05, 0.95);
-  head.position.y = 1.72;
-  const hair = new THREE.Mesh(hairGeo, hairMat);
-  hair.position.y = 1.76;
-  const eyeL = sphere(0.035, eyeMat, 6, 5);
-  eyeL.position.set(-0.065, 1.74, 0.15);
-  const eyeR = sphere(0.035, eyeMat, 6, 5);
-  eyeR.position.set(0.065, 1.74, 0.15);
-  const mouth = box(0.12, 0.04, 0.02, mouthMat);
-  mouth.position.set(0, 1.62, 0.16);
-  const armL = limb(0.12, 0.6, 0.12, skinMat, -0.3, 1.45);
-  const armR = limb(0.12, 0.6, 0.12, skinMat, 0.3, 1.45);
+  const torso = part(Z.torso, shirtMat, 0, 1.2);
+  torso.scale.z = 0.7;
+  const pelvis = part(Z.pelvis, pantsMat, 0, 0.86);
+  pelvis.scale.z = 0.7;
+  const neck = part(Z.neck, skinMat, 0, 1.58);
+  const head = part(Z.head, skinMat, 0, 1.72);
+  const face = part(faceGeo, faceMat, 0, 1.72);
+  const hair = part(hairGeo, hairMat, 0, 1.76);
+
+  const hand = () => {
+    const h = part(Z.hand, skinMat, 0, -0.66);
+    h.scale.set(1, 1.4, 0.7);
+    return h;
+  };
+  const armL = limb(-0.25, 1.45, [part(Z.joint, shirtMat, 0, 0), part(Z.armUp, shirtMat, 0, -0.16), part(Z.armLow, skinMat, 0, -0.47), hand()]);
+  const armR = limb(0.25, 1.45, [part(Z.joint, shirtMat, 0, 0), part(Z.armUp, shirtMat, 0, -0.16), part(Z.armLow, skinMat, 0, -0.47), hand()]);
   armL.rotation.x = -Math.PI / 2;
   armR.rotation.x = -Math.PI / 2;
-  const legL = limb(0.16, 0.85, 0.16, pantsMat, -0.12, 0.8);
-  const legR = limb(0.16, 0.85, 0.16, pantsMat, 0.12, 0.8);
-  g.add(torso, head, hair, eyeL, eyeR, mouth, armL, armR, legL, legR);
+  const legL = limb(-0.12, 0.86, [part(Z.joint, pantsMat, 0, 0), part(Z.thigh, pantsMat, 0, -0.21), part(Z.shin, pantsMat, 0, -0.62), part(Z.foot, bootMat, 0, -0.815, 0.05)]);
+  const legR = limb(0.12, 0.86, [part(Z.joint, pantsMat, 0, 0), part(Z.thigh, pantsMat, 0, -0.21), part(Z.shin, pantsMat, 0, -0.62), part(Z.foot, bootMat, 0, -0.815, 0.05)]);
+  g.add(torso, pelvis, neck, head, face, hair, armL, armR, legL, legR);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   g.position.set(x, 0, zPos);
   scene.add(g);
@@ -562,9 +677,10 @@ function updateVomits(dt) {
 // ---------- Shooting ----------
 const tmpPos = new THREE.Vector3();
 const tmpQuat = new THREE.Quaternion();
-function getControllerAim(ctrl) {
-  ctrl.getWorldPosition(tmpPos);
-  ctrl.getWorldQuaternion(tmpQuat);
+// Fire from the visible barrel tip along the pistol's own axis, not the controller ray.
+function getGunAim(gun) {
+  gun.muzzle.getWorldPosition(tmpPos);
+  gun.group.getWorldQuaternion(tmpQuat);
   return { origin: tmpPos.clone(), dir: new THREE.Vector3(0, 0, -1).applyQuaternion(tmpQuat) };
 }
 
@@ -598,7 +714,7 @@ function shoot({ origin, dir }, gun) {
   tracerTimer = CONFIG.tracerDuration;
 }
 
-controllers.forEach((ctrl, i) => ctrl.addEventListener('selectstart', () => shoot(getControllerAim(ctrl), guns[i])));
+controllers.forEach((ctrl, i) => ctrl.addEventListener('selectstart', () => shoot(getGunAim(guns[i]), guns[i])));
 renderer.domElement.addEventListener('mousedown', () => {
   if (!renderer.xr.isPresenting) shoot(getCameraAim(), guns[0]);
 });
