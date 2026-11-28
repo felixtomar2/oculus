@@ -177,13 +177,33 @@ const controller = renderer.xr.getController(0);
 const grip = renderer.xr.getControllerGrip(0);
 player.add(controller, grip);
 
-const gunTex = new THREE.TextureLoader().load('./pistola.jpg');
+const gunCanvas = document.createElement('canvas');
+const gunTex = new THREE.CanvasTexture(gunCanvas);
 gunTex.colorSpace = THREE.SRGBColorSpace;
-const gun = new THREE.Mesh(
+const gunImg = new Image();
+gunImg.onload = () => {
+  gunCanvas.width = gunImg.width;
+  gunCanvas.height = gunImg.height;
+  const ctx = gunCanvas.getContext('2d');
+  ctx.drawImage(gunImg, 0, 0);
+  const px = ctx.getImageData(0, 0, gunCanvas.width, gunCanvas.height);
+  for (let i = 0; i < px.data.length; i += 4) {
+    if (px.data[i] > 240 && px.data[i + 1] > 240 && px.data[i + 2] > 240) px.data[i + 3] = 0;
+  }
+  ctx.putImageData(px, 0, 0);
+  gunTex.needsUpdate = true;
+};
+gunImg.src = './pistola.png';
+
+const gunPlane = new THREE.Mesh(
   new THREE.PlaneGeometry(0.3, 0.2),
-  new THREE.MeshBasicMaterial({ map: gunTex, side: THREE.DoubleSide })
+  new THREE.MeshBasicMaterial({ map: gunTex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })
 );
-gun.position.set(0, 0, -0.14);
+gunPlane.rotation.z = -Math.PI / 2;
+const gun = new THREE.Group();
+gun.rotation.x = -Math.PI / 2;
+gun.position.set(0, 0.03, -0.14);
+gun.add(gunPlane);
 grip.add(gun);
 
 const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb040 }));
