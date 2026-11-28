@@ -217,10 +217,7 @@ function makeHand() {
   const g = new THREE.Group();
   const palm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.08), gloveMat);
   palm.position.set(0, -0.05, 0.0);
-  const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.2, 10), sleeveMat);
-  forearm.rotation.x = Math.PI / 2;
-  forearm.position.set(0, -0.06, 0.14);
-  g.add(palm, forearm);
+  g.add(palm);
   return g;
 }
 
@@ -230,6 +227,38 @@ for (let i = 0; i < 2; i++) {
   grips[i].add(pistol.group, makeHand());
   player.add(controllers[i], grips[i]);
   guns.push(pistol);
+}
+
+// Forearms run from a shoulder point (following head yaw) to each hand, so they always point the right way.
+const armSleeves = [0, 1].map(() => {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 1, 10), sleeveMat);
+  scene.add(m);
+  return m;
+});
+const _yawQ = new THREE.Quaternion();
+const _camQ = new THREE.Quaternion();
+const _euler = new THREE.Euler();
+const _right = new THREE.Vector3();
+const _shoulder = new THREE.Vector3();
+const _hand = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+function updateArms() {
+  camera.getWorldQuaternion(_camQ);
+  _euler.setFromQuaternion(_camQ, 'YXZ');
+  _yawQ.setFromAxisAngle(_up, _euler.y);
+  _right.set(1, 0, 0).applyQuaternion(_yawQ);
+  for (let i = 0; i < 2; i++) {
+    grips[i].getWorldPosition(_hand);
+    const side = Math.sign(_dir.subVectors(_hand, headPos).dot(_right)) || (i === 0 ? 1 : -1);
+    _shoulder.set(side * 0.2, -0.4, 0.05).applyQuaternion(_yawQ).add(headPos);
+    _dir.subVectors(_hand, _shoulder);
+    const len = _dir.length();
+    const m = armSleeves[i];
+    m.position.copy(_shoulder).addScaledVector(_dir, 0.5);
+    m.quaternion.setFromUnitVectors(_up, _dir.normalize());
+    m.scale.set(1, len, 1);
+  }
 }
 
 // Red vignette shown when hit.
@@ -1056,6 +1085,7 @@ renderer.setAnimationLoop(() => {
     flashMat.opacity = flashAlpha;
   }
 
+  updateArms();
   updateHud();
   renderer.render(scene, camera);
 });
