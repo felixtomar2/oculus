@@ -61,15 +61,17 @@ function makeCanvasTexture(size, draw) {
   return tex;
 }
 
-const groundTex = makeCanvasTexture(256, (g, s) => {
-  g.fillStyle = '#1b2616';
-  g.fillRect(0, 0, s, s);
-  for (let i = 0; i < 2500; i++) {
-    g.fillStyle = Math.random() < 0.5 ? '#25331d' : '#121b0f';
-    g.fillRect(Math.random() * s, Math.random() * s, 2 + Math.random() * 3, 2 + Math.random() * 3);
-  }
-});
-groundTex.repeat.set(40, 40);
+function loadTexture(path, repeat = 1) {
+  const tex = new THREE.TextureLoader().load(path, undefined, undefined, (e) => {
+    console.error(`No se pudo cargar la textura ${path}`, e);
+  });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.repeat.set(repeat, repeat);
+  return tex;
+}
+
+const groundTex = loadTexture('./assets/textures/hierba.png', 40);
 
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(200, 200),
@@ -112,7 +114,7 @@ starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
 scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.9, sizeAttenuation: false, fog: false })));
 
 // ---------- Scenery ----------
-const stoneMat = new THREE.MeshStandardMaterial({ color: 0x6d6f73, roughness: 0.95 });
+const stoneMat = new THREE.MeshStandardMaterial({ map: loadTexture('./assets/textures/piedra.png'), roughness: 0.95 });
 const barkMat = new THREE.MeshStandardMaterial({ color: 0x2a1f16, roughness: 1 });
 
 function addTombstone(x, z) {
@@ -390,7 +392,7 @@ function playVomit() {
 
 // ---------- Zombies ----------
 const skinMat = new THREE.MeshStandardMaterial({ color: 0xa9c98a, emissive: 0x2a3d18, roughness: 0.8 });
-const shirtMat = new THREE.MeshStandardMaterial({ color: 0x7a6a5e, emissive: 0x1a1410, roughness: 0.9 });
+const shirtMat = new THREE.MeshStandardMaterial({ map: loadTexture('./assets/textures/tela.png', 2), emissive: 0x1a1410, roughness: 0.9 });
 const pantsMat = new THREE.MeshStandardMaterial({ color: 0x4a5673, emissive: 0x101520, roughness: 0.9 });
 const hairMat = new THREE.MeshStandardMaterial({ color: 0x3a2e24, roughness: 1 });
 const eyeMat = new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffaa00, emissiveIntensity: 2 });
