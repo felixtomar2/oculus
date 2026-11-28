@@ -172,44 +172,60 @@ function setLine(line, a, b) {
   p.needsUpdate = true;
 }
 
-// ---------- Gun in the right hand ----------
-const controller = renderer.xr.getController(0);
-const grip = renderer.xr.getControllerGrip(0);
-player.add(controller, grip);
+// ---------- Player: two controllers, two pistols, hands and forearms ----------
+const controllers = [renderer.xr.getController(0), renderer.xr.getController(1)];
+const grips = [renderer.xr.getControllerGrip(0), renderer.xr.getControllerGrip(1)];
 
-const gunCanvas = document.createElement('canvas');
-const gunTex = new THREE.CanvasTexture(gunCanvas);
-gunTex.colorSpace = THREE.SRGBColorSpace;
-const gunImg = new Image();
-gunImg.onload = () => {
-  gunCanvas.width = gunImg.width;
-  gunCanvas.height = gunImg.height;
-  const ctx = gunCanvas.getContext('2d');
-  ctx.drawImage(gunImg, 0, 0);
-  const px = ctx.getImageData(0, 0, gunCanvas.width, gunCanvas.height);
-  for (let i = 0; i < px.data.length; i += 4) {
-    if (px.data[i] > 240 && px.data[i + 1] > 240 && px.data[i + 2] > 240) px.data[i + 3] = 0;
-  }
-  ctx.putImageData(px, 0, 0);
-  gunTex.needsUpdate = true;
-};
-gunImg.src = './pistola.png';
+const gunMetal = new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.85, roughness: 0.3 });
+const gunSteel = new THREE.MeshStandardMaterial({ color: 0x7a818a, metalness: 0.9, roughness: 0.25 });
+const gunPolymer = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.75 });
+const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1f1f24, roughness: 0.9 });
+const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x3d4a3a, roughness: 0.95 });
+const muzzleFlashMat = new THREE.MeshBasicMaterial({ color: 0xffc04a });
 
-const gunPlane = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.3, 0.2),
-  new THREE.MeshBasicMaterial({ map: gunTex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })
-);
-gunPlane.rotation.z = -Math.PI / 2;
-const gun = new THREE.Group();
-gun.rotation.x = -Math.PI / 2;
-gun.position.set(0, 0.03, -0.14);
-gun.add(gunPlane);
-grip.add(gun);
+function makePistol() {
+  const g = new THREE.Group();
+  const add = (geo, mat, x, y, z, rx = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.x = rx;
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+  add(new THREE.BoxGeometry(0.034, 0.042, 0.1), gunMetal, 0, 0, -0.06);
+  add(new THREE.BoxGeometry(0.03, 0.03, 0.14), gunSteel, 0, 0.034, -0.07);
+  add(new THREE.CylinderGeometry(0.008, 0.008, 0.04, 8), gunSteel, 0, 0.034, -0.16, Math.PI / 2);
+  add(new THREE.BoxGeometry(0.008, 0.012, 0.01), gunSteel, 0, 0.056, -0.13);
+  add(new THREE.BoxGeometry(0.02, 0.01, 0.01), gunSteel, 0, 0.052, -0.01);
+  add(new THREE.BoxGeometry(0.03, 0.09, 0.04), gunPolymer, 0, -0.065, 0.005, 0.25);
+  add(new THREE.BoxGeometry(0.024, 0.006, 0.06), gunPolymer, 0, -0.028, -0.04);
+  add(new THREE.BoxGeometry(0.012, 0.018, 0.012), gunPolymer, 0, -0.018, -0.045);
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), muzzleFlashMat);
+  flash.position.set(0, 0.034, -0.19);
+  flash.visible = false;
+  g.add(flash);
+  return { group: g, flash, timer: 0 };
+}
 
-const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb040 }));
-muzzle.position.set(0, 0.01, -0.3);
-muzzle.visible = false;
-grip.add(muzzle);
+function makeHand() {
+  const g = new THREE.Group();
+  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.08), gloveMat);
+  palm.position.set(0, -0.05, 0.0);
+  const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.2, 10), sleeveMat);
+  forearm.rotation.x = Math.PI / 2;
+  forearm.position.set(0, -0.06, 0.14);
+  g.add(palm, forearm);
+  return g;
+}
+
+const guns = [];
+for (let i = 0; i < 2; i++) {
+  const pistol = makePistol();
+  grips[i].add(pistol.group, makeHand());
+  player.add(controllers[i], grips[i]);
+  guns.push(pistol);
+}
 
 // Red vignette shown when hit.
 const flashMat = new THREE.MeshBasicMaterial({ color: 0x990000, transparent: true, opacity: 0, depthTest: false, depthWrite: false });
@@ -235,7 +251,6 @@ let gameOver = false;
 let gameOverTimer = 0;
 let spawnTimer = 0;
 let flashAlpha = 0;
-let muzzleTimer = 0;
 
 const tracer = makeLine(0xffff66);
 let tracerTimer = 0;
@@ -545,9 +560,9 @@ function updateVomits(dt) {
 // ---------- Shooting ----------
 const tmpPos = new THREE.Vector3();
 const tmpQuat = new THREE.Quaternion();
-function getControllerAim() {
-  controller.getWorldPosition(tmpPos);
-  controller.getWorldQuaternion(tmpQuat);
+function getControllerAim(ctrl) {
+  ctrl.getWorldPosition(tmpPos);
+  ctrl.getWorldQuaternion(tmpQuat);
   return { origin: tmpPos.clone(), dir: new THREE.Vector3(0, 0, -1).applyQuaternion(tmpQuat) };
 }
 
@@ -558,11 +573,11 @@ function getCameraAim() {
   };
 }
 
-function shoot({ origin, dir }) {
+function shoot({ origin, dir }, gun) {
   initAudio();
   playShot();
-  muzzle.visible = true;
-  muzzleTimer = CONFIG.muzzleDuration;
+  gun.flash.visible = true;
+  gun.timer = CONFIG.muzzleDuration;
 
   raycaster.set(origin, dir);
   raycaster.far = 80;
@@ -581,9 +596,9 @@ function shoot({ origin, dir }) {
   tracerTimer = CONFIG.tracerDuration;
 }
 
-controller.addEventListener('selectstart', () => shoot(getControllerAim()));
+controllers.forEach((ctrl, i) => ctrl.addEventListener('selectstart', () => shoot(getControllerAim(ctrl), guns[i])));
 renderer.domElement.addEventListener('mousedown', () => {
-  if (!renderer.xr.isPresenting) shoot(getCameraAim());
+  if (!renderer.xr.isPresenting) shoot(getCameraAim(), guns[0]);
 });
 
 // ---------- Player damage and restart ----------
@@ -695,9 +710,11 @@ renderer.setAnimationLoop(() => {
     tracerTimer -= dt;
     if (tracerTimer <= 0) tracer.visible = false;
   }
-  if (muzzleTimer > 0) {
-    muzzleTimer -= dt;
-    if (muzzleTimer <= 0) muzzle.visible = false;
+  for (const g of guns) {
+    if (g.timer > 0) {
+      g.timer -= dt;
+      if (g.timer <= 0) g.flash.visible = false;
+    }
   }
   if (flashAlpha > 0) {
     flashAlpha = Math.max(0, flashAlpha - dt * 1.8);
