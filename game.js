@@ -3,29 +3,37 @@ import { VRButton } from 'https://unpkg.com/three@0.160.0/examples/jsm/webxr/VRB
 
 const CONFIG = {
   maxHealth: 5,
-  maxDucks: 8,
-  duckSpawnInterval: 1.5,
-  duckSpawnX: 30,
-  hunterFireInterval: 2.5,
-  hunterAimTime: 1.5,
-  bulletSpeed: 6,
-  hitRadius: 0.35,
-  gameOverDelay: 4,
+  maxZombies: 7,
+  zombieSpawnInterval: 2.2,
+  zombieSpawnX: 26,
+  zombieSpeed: [0.6, 1.3],
+  spitInterval: 3,
+  spitAimTime: 1.4,
+  vomitSpeed: 7,
+  hitRadius: 0.4,
+  gameOverDelay: 5,
   tracerDuration: 0.05,
+  muzzleDuration: 0.06,
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
+// ---------- Renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
 document.body.appendChild(renderer.domElement);
 document.body.appendChild(VRButton.createButton(renderer));
 
+// ---------- Scene, night and moon ----------
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x9fd8ff);
-scene.fog = new THREE.Fog(0x9fd8ff, 40, 90);
+scene.background = new THREE.Color(0x05070f);
+scene.fog = new THREE.FogExp2(0x0a1020, 0.028);
 
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 200);
 camera.position.set(0, 1.6, 0);
@@ -34,48 +42,123 @@ const player = new THREE.Group();
 player.add(camera);
 scene.add(player);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x446644, 1.2));
-const sun = new THREE.DirectionalLight(0xffffff, 1.0);
-sun.position.set(5, 10, 5);
-scene.add(sun);
+scene.add(new THREE.HemisphereLight(0x33466e, 0x0a0f08, 0.8));
+const moonLight = new THREE.DirectionalLight(0xa9c4ff, 1.4);
+moonLight.position.set(-15, 30, -20);
+moonLight.target.position.set(0, 0, -15);
+moonLight.castShadow = true;
+moonLight.shadow.mapSize.set(2048, 2048);
+Object.assign(moonLight.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, far: 100 });
+scene.add(moonLight, moonLight.target);
+
+function makeCanvasTexture(size, draw) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const groundTex = makeCanvasTexture(256, (g, s) => {
+  g.fillStyle = '#1b2616';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2500; i++) {
+    g.fillStyle = Math.random() < 0.5 ? '#25331d' : '#121b0f';
+    g.fillRect(Math.random() * s, Math.random() * s, 2 + Math.random() * 3, 2 + Math.random() * 3);
+  }
+});
+groundTex.repeat.set(40, 40);
 
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(200, 200),
-  new THREE.MeshLambertMaterial({ color: 0x3f7a3f })
+  new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 })
 );
 ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
 scene.add(ground);
 
-// Gun in the right hand.
-const controller = renderer.xr.getController(0);
-const grip = renderer.xr.getControllerGrip(0);
-player.add(controller, grip);
-const gun = new THREE.Mesh(
-  new THREE.BoxGeometry(0.06, 0.08, 0.22),
-  new THREE.MeshLambertMaterial({ color: 0x333333 })
+const glowTex = makeCanvasTexture(128, (g, s) => {
+  const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  grd.addColorStop(0, 'rgba(200,220,255,0.9)');
+  grd.addColorStop(0.3, 'rgba(160,190,255,0.25)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, s, s);
+});
+const moon = new THREE.Mesh(
+  new THREE.SphereGeometry(4, 32, 16),
+  new THREE.MeshBasicMaterial({ color: 0xf2f5ff, fog: false })
 );
-gun.position.z = -0.1;
-grip.add(gun);
+moon.position.set(-60, 70, -140);
+scene.add(moon);
+const moonGlow = new THREE.Sprite(
+  new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending })
+);
+moonGlow.scale.set(40, 40, 1);
+moonGlow.position.copy(moon.position);
+scene.add(moonGlow);
 
-const raycaster = new THREE.Raycaster();
-const ducks = [];
-const bullets = [];
-const hunters = [];
-const headPos = new THREE.Vector3();
-const bulletGeo = new THREE.SphereGeometry(0.08, 8, 6);
-const bulletMat = new THREE.MeshBasicMaterial({ color: 0xff8800 });
-const duckMat = new THREE.MeshLambertMaterial({ color: 0xffd81a });
-const beakMat = new THREE.MeshLambertMaterial({ color: 0xff7a00 });
+const starPos = [];
+for (let i = 0; i < 1500; i++) {
+  const th = rand(0, Math.PI * 2);
+  const ph = rand(0.1, Math.PI / 2);
+  const r = 170;
+  starPos.push(r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph), r * Math.sin(ph) * Math.sin(th));
+}
+const starGeo = new THREE.BufferGeometry();
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.9, sizeAttenuation: false, fog: false })));
 
-let health = CONFIG.maxHealth;
-let score = 0;
-let gameOver = false;
-let gameOverTimer = 0;
-let spawnTimer = 0;
+// ---------- Scenery ----------
+const stoneMat = new THREE.MeshStandardMaterial({ color: 0x6d6f73, roughness: 0.95 });
+const barkMat = new THREE.MeshStandardMaterial({ color: 0x2a1f16, roughness: 1 });
+
+function addTombstone(x, z) {
+  const s = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.15), stoneMat);
+  s.position.set(x, 0.45, z);
+  s.rotation.y = rand(-0.3, 0.3);
+  s.castShadow = true;
+  s.receiveShadow = true;
+  scene.add(s);
+}
+for (let i = 0; i < 30; i++) addTombstone(rand(-22, 22), rand(-40, -28));
+for (let i = 0; i < 12; i++) addTombstone((Math.random() < 0.5 ? -1 : 1) * rand(4, 22), rand(-10, -5));
+
+function addDeadTree(x, z) {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 4, 7), barkMat);
+  trunk.position.y = 2;
+  g.add(trunk);
+  for (let i = 0; i < 4; i++) {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.06, 1.6, 5), barkMat);
+    b.position.set(0, 2.5 + i * 0.4, 0);
+    b.rotation.set(rand(-1, 1), rand(0, 6), rand(-1, 1));
+    g.add(b);
+  }
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  g.position.set(x, 0, z);
+  scene.add(g);
+}
+for (let i = 0; i < 8; i++) addDeadTree((Math.random() < 0.5 ? -1 : 1) * rand(14, 26), rand(-30, -8));
+
+// ---------- Shared geometry and helpers ----------
+const geoCache = new Map();
+function cachedGeo(key, make) {
+  if (!geoCache.has(key)) geoCache.set(key, make());
+  return geoCache.get(key);
+}
+const boxGeo = (w, h, d) => cachedGeo(`box${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
+const sphereGeo = (r, ws, hs) => cachedGeo(`sph${r},${ws},${hs}`, () => new THREE.SphereGeometry(r, ws, hs));
+const box = (w, h, d, mat) => new THREE.Mesh(boxGeo(w, h, d), mat);
+const sphere = (r, mat, ws = 12, hs = 8) => new THREE.Mesh(sphereGeo(r, ws, hs), mat);
 
 function makeLine(color) {
-  const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
-  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color }));
+  const line = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+    new THREE.LineBasicMaterial({ color })
+  );
   line.frustumCulled = false;
   line.visible = false;
   scene.add(line);
@@ -89,121 +172,365 @@ function setLine(line, a, b) {
   p.needsUpdate = true;
 }
 
+// ---------- Gun in the right hand ----------
+const controller = renderer.xr.getController(0);
+const grip = renderer.xr.getControllerGrip(0);
+player.add(controller, grip);
+
+const gunMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, metalness: 0.6, roughness: 0.35 });
+const gun = new THREE.Group();
+const gunBody = box(0.06, 0.08, 0.24, gunMat);
+gunBody.position.z = -0.12;
+const gunHandle = box(0.05, 0.12, 0.06, gunMat);
+gunHandle.position.set(0, -0.08, -0.02);
+gunHandle.rotation.x = 0.3;
+gun.add(gunBody, gunHandle);
+grip.add(gun);
+
+const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb040 }));
+muzzle.position.set(0, 0.01, -0.26);
+muzzle.visible = false;
+grip.add(muzzle);
+
+// Red vignette shown when hit.
+const flashMat = new THREE.MeshBasicMaterial({ color: 0x990000, transparent: true, opacity: 0, depthTest: false, depthWrite: false });
+const flash = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), flashMat);
+flash.position.set(0, 0, -0.2);
+flash.renderOrder = 999;
+camera.add(flash);
+
+// ---------- Game state ----------
+const raycaster = new THREE.Raycaster();
+const zombies = [];
+const vomits = [];
+const particles = [];
+const headPos = new THREE.Vector3();
+const vomitGeo = new THREE.SphereGeometry(0.14, 8, 6);
+const vomitMat = new THREE.MeshStandardMaterial({ color: 0x9bd13a, emissive: 0x3a6a00, roughness: 0.4 });
+const particleGeo = new THREE.SphereGeometry(0.05, 5, 4);
+const gorePartMat = new THREE.MeshStandardMaterial({ color: 0x4a8a20, emissive: 0x0d2a05, roughness: 0.6 });
+
+let health = CONFIG.maxHealth;
+let score = 0;
+let gameOver = false;
+let gameOverTimer = 0;
+let spawnTimer = 0;
+let flashAlpha = 0;
+let muzzleTimer = 0;
+
 const tracer = makeLine(0xffff66);
 let tracerTimer = 0;
 
-// Hunters
-function makeHunter(x, z) {
-  const group = new THREE.Group();
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.3, 0.3, 1.2, 10),
-    new THREE.MeshLambertMaterial({ color: 0x7a3b1e })
-  );
-  body.position.y = 0.6;
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.2, 10, 8),
-    new THREE.MeshLambertMaterial({ color: 0xf0c8a0 })
-  );
-  head.position.y = 1.4;
-  group.add(body, head);
-  group.position.set(x, 0, z);
-  scene.add(group);
+// ---------- Particles ----------
+function burst(pos, count) {
+  for (let i = 0; i < count; i++) {
+    const mesh = new THREE.Mesh(particleGeo, gorePartMat);
+    mesh.position.copy(pos);
+    scene.add(mesh);
+    const vel = new THREE.Vector3(rand(-1, 1), rand(0.5, 2.5), rand(-1, 1)).multiplyScalar(rand(1, 3));
+    particles.push({ mesh, vel, life: 0.8 });
+  }
+}
 
-  return {
-    group,
-    eye: new THREE.Vector3(x, 1.4, z),
-    fireTimer: rand(1, CONFIG.hunterFireInterval),
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.vel.y -= 9 * dt;
+    p.mesh.position.addScaledVector(p.vel, dt);
+    p.life -= dt;
+    if (p.mesh.position.y < 0) {
+      p.mesh.position.y = 0;
+      p.vel.set(0, 0, 0);
+    }
+    if (p.life <= 0) {
+      scene.remove(p.mesh);
+      particles.splice(i, 1);
+    }
+  }
+}
+
+// ---------- Audio (synthesized with WebAudio, no files) ----------
+let audioCtx = null;
+let sfxOut = null;
+let noiseBuf = null;
+
+function initAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    sfxOut = audioCtx.createGain();
+    sfxOut.gain.value = 0.8;
+    sfxOut.connect(audioCtx.destination);
+    noiseBuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 2, audioCtx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+addEventListener('pointerdown', initAudio);
+
+const audioReady = () => audioCtx && audioCtx.state === 'running';
+
+function envelope(gain, t, peak, attack, decay) {
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(peak, t + attack);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+}
+
+function noise(t, dur, filterType, freq, q = 1) {
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = audioCtx.createBiquadFilter();
+  f.type = filterType;
+  f.frequency.value = freq;
+  f.Q.value = q;
+  const g = audioCtx.createGain();
+  src.connect(f).connect(g).connect(sfxOut);
+  src.start(t, Math.random(), dur);
+  return { g, f };
+}
+
+function tone(type, f0, f1, t, dur, peak) {
+  const o = audioCtx.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = audioCtx.createGain();
+  envelope(g, t, peak, 0.005, dur);
+  o.connect(g).connect(sfxOut);
+  o.start(t);
+  o.stop(t + dur + 0.05);
+}
+
+function playShot() {
+  if (!audioReady()) return;
+  const t = audioCtx.currentTime;
+  const n = noise(t, 0.3, 'lowpass', 2500);
+  envelope(n.g, t, 1.0, 0.002, 0.25);
+  tone('sine', 150, 40, t, 0.25, 0.9);
+}
+
+function playZombieHit() {
+  if (!audioReady()) return;
+  const t = audioCtx.currentTime;
+  tone('sawtooth', 260, 70, t, 0.35, 0.5);
+  const n = noise(t, 0.2, 'bandpass', 900, 2);
+  envelope(n.g, t, 0.7, 0.002, 0.2);
+}
+
+function playHurt() {
+  if (!audioReady()) return;
+  const t = audioCtx.currentTime;
+  tone('sawtooth', 180, 90, t, 0.45, 0.6);
+  const n = noise(t, 0.4, 'lowpass', 700);
+  envelope(n.g, t, 0.8, 0.005, 0.35);
+}
+
+// Wet gurgling retch, about 1.4 s.
+function playVomit() {
+  if (!audioReady()) return;
+  const t = audioCtx.currentTime;
+  const n = noise(t, 1.4, 'bandpass', 350, 3);
+  n.f.frequency.setValueAtTime(350, t);
+  n.f.frequency.linearRampToValueAtTime(900, t + 0.5);
+  n.f.frequency.linearRampToValueAtTime(250, t + 1.3);
+  n.g.gain.setValueAtTime(0.0001, t);
+  n.g.gain.exponentialRampToValueAtTime(0.8, t + 0.08);
+  n.g.gain.setValueAtTime(0.8, t + 1.0);
+  n.g.gain.exponentialRampToValueAtTime(0.0001, t + 1.35);
+
+  const o = audioCtx.createOscillator();
+  o.type = 'sawtooth';
+  o.frequency.setValueAtTime(70, t);
+  o.frequency.linearRampToValueAtTime(40, t + 1.3);
+  const og = audioCtx.createGain();
+  og.gain.setValueAtTime(0.0001, t);
+  og.gain.exponentialRampToValueAtTime(0.4, t + 0.08);
+  og.gain.setValueAtTime(0.4, t + 1.0);
+  og.gain.exponentialRampToValueAtTime(0.0001, t + 1.35);
+  o.connect(og).connect(sfxOut);
+  o.start(t);
+  o.stop(t + 1.4);
+}
+
+// ---------- Zombies ----------
+const skinMat = new THREE.MeshStandardMaterial({ color: 0x7a9a5a, roughness: 0.85 });
+const shirtMat = new THREE.MeshStandardMaterial({ color: 0x3b2f2a, roughness: 0.95 });
+const pantsMat = new THREE.MeshStandardMaterial({ color: 0x23293a, roughness: 0.95 });
+const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 1 });
+const eyeMat = new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffaa00, emissiveIntensity: 2 });
+const mouthMat = new THREE.MeshStandardMaterial({ color: 0x2a0a0a });
+const hairGeo = cachedGeo('hair', () => new THREE.SphereGeometry(0.18, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5));
+
+function limb(w, h, d, mat, px, py) {
+  const pivot = new THREE.Group();
+  pivot.position.set(px, py, 0);
+  const m = box(w, h, d, mat);
+  m.position.y = -h / 2;
+  pivot.add(m);
+  return pivot;
+}
+
+function makeZombie(x, dir, zPos) {
+  const g = new THREE.Group();
+  const torso = box(0.42, 0.62, 0.24, shirtMat);
+  torso.position.y = 1.2;
+  const head = sphere(0.17, skinMat, 14, 10);
+  head.scale.set(0.9, 1.05, 0.95);
+  head.position.y = 1.72;
+  const hair = new THREE.Mesh(hairGeo, hairMat);
+  hair.position.y = 1.76;
+  const eyeL = sphere(0.035, eyeMat, 6, 5);
+  eyeL.position.set(-0.065, 1.74, 0.15);
+  const eyeR = sphere(0.035, eyeMat, 6, 5);
+  eyeR.position.set(0.065, 1.74, 0.15);
+  const mouth = box(0.12, 0.04, 0.02, mouthMat);
+  mouth.position.set(0, 1.62, 0.16);
+  const armL = limb(0.12, 0.6, 0.12, skinMat, -0.3, 1.45);
+  const armR = limb(0.12, 0.6, 0.12, skinMat, 0.3, 1.45);
+  armL.rotation.x = -Math.PI / 2;
+  armR.rotation.x = -Math.PI / 2;
+  const legL = limb(0.16, 0.85, 0.16, pantsMat, -0.12, 0.8);
+  const legR = limb(0.16, 0.85, 0.16, pantsMat, 0.12, 0.8);
+  g.add(torso, head, hair, eyeL, eyeR, mouth, armL, armR, legL, legR);
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  g.position.set(x, 0, zPos);
+  scene.add(g);
+
+  const z = {
+    group: g,
+    legL,
+    legR,
+    armL,
+    armR,
+    mouthLocal: new THREE.Vector3(0, 1.6, 0.22),
+    dir,
+    speed: rand(CONFIG.zombieSpeed[0], CONFIG.zombieSpeed[1]),
+    phase: Math.random() * 10,
+    fireTimer: rand(1, CONFIG.spitInterval),
     aiming: false,
     aimTimer: 0,
-    line: makeLine(0xff3333),
+    line: makeLine(0x66ff66),
+    dead: false,
+    fall: 0,
   };
-}
-hunters.push(makeHunter(-8, -14), makeHunter(8, -14));
-
-// Ducks
-function makeDuck() {
-  const group = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), duckMat);
-  body.scale.set(1.3, 0.8, 1.0);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), duckMat);
-  head.position.set(0.3, 0.25, 0);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.15, 8), beakMat);
-  beak.rotation.z = -Math.PI / 2;
-  beak.position.set(0.44, 0.25, 0);
-  group.add(body, head, beak);
-  group.userData.isDuck = true;
-  return group;
+  g.userData.zombie = z;
+  return z;
 }
 
-function aliveDucks() {
-  return ducks.filter((d) => !d.userData.dead).length;
+function aliveZombies() {
+  return zombies.filter((z) => !z.dead).length;
 }
 
-function spawnDuck() {
+function spawnZombie() {
   const side = Math.random() < 0.5 ? 1 : -1;
-  const duck = makeDuck();
-  duck.position.set(-side * CONFIG.duckSpawnX, rand(2, 5), rand(-25, -12));
-  duck.rotation.y = side > 0 ? 0 : Math.PI;
-  duck.userData.vx = side * rand(3, 5);
-  duck.userData.bobOffset = Math.random() * 10;
-  duck.userData.dead = false;
-  scene.add(duck);
-  ducks.push(duck);
+  zombies.push(makeZombie(-side * CONFIG.zombieSpawnX, side, rand(-25, -12)));
 }
 
-function removeDuck(i) {
-  scene.remove(ducks[i]);
-  ducks.splice(i, 1);
+function removeZombie(i) {
+  const z = zombies[i];
+  scene.remove(z.group, z.line);
+  z.line.geometry.dispose();
+  z.line.material.dispose();
+  zombies.splice(i, 1);
 }
 
-function killDuck(duck) {
-  duck.userData.dead = true;
-  duck.userData.fall = 0;
-  score++;
-}
-
-function findDuck(object) {
+function findZombie(object) {
   let o = object;
-  while (o && !o.userData.isDuck) o = o.parent;
-  return o;
+  while (o && !o.userData.zombie) o = o.parent;
+  return o ? o.userData.zombie : null;
 }
 
-function updateDucks(dt, t) {
-  for (let i = ducks.length - 1; i >= 0; i--) {
-    const d = ducks[i];
-    const u = d.userData;
-    if (u.dead) {
-      u.fall += dt;
-      d.position.y -= 6 * dt;
-      d.rotation.z += 8 * dt;
-      if (u.fall > 1.2) removeDuck(i);
+function killZombie(z, point) {
+  z.dead = true;
+  z.fall = 0;
+  z.aiming = false;
+  z.line.visible = false;
+  score++;
+  playZombieHit();
+  burst(point, 16);
+}
+
+function updateZombies(dt, t) {
+  for (let i = zombies.length - 1; i >= 0; i--) {
+    const z = zombies[i];
+    if (z.dead) {
+      z.fall += dt;
+      z.group.rotation.x = -Math.min(z.fall * 3, Math.PI / 2);
+      if (z.fall > 1.2) removeZombie(i);
       continue;
     }
-    d.position.x += u.vx * dt;
-    d.position.y += Math.sin(t * 6 + u.bobOffset) * 0.4 * dt;
-    if (Math.abs(d.position.x) > CONFIG.duckSpawnX + 5) removeDuck(i);
+
+    z.group.position.x += z.dir * z.speed * dt;
+    if (Math.abs(z.group.position.x) > CONFIG.zombieSpawnX + 5) {
+      removeZombie(i);
+      continue;
+    }
+
+    const swing = Math.sin(t * 5 + z.phase);
+    z.legL.rotation.x = swing * 0.5;
+    z.legR.rotation.x = -swing * 0.5;
+    z.armL.rotation.x = -Math.PI / 2 + 0.08 * Math.sin(t * 3 + z.phase);
+    z.armR.rotation.x = -Math.PI / 2 + 0.08 * Math.cos(t * 3 + z.phase);
+    z.group.position.y = Math.abs(swing) * 0.04;
+
+    if (gameOver) continue;
+
+    const mouth = z.group.localToWorld(z.mouthLocal.clone());
+    if (!z.aiming) {
+      z.fireTimer -= dt;
+      if (z.fireTimer <= 0) {
+        z.aiming = true;
+        z.aimTimer = CONFIG.spitAimTime;
+        z.fireTimer = CONFIG.spitInterval;
+        z.line.visible = true;
+      }
+    } else {
+      setLine(z.line, mouth, headPos);
+      z.aimTimer -= dt;
+      if (z.aimTimer <= 0) {
+        z.aiming = false;
+        z.line.visible = false;
+        spawnVomit(mouth, headPos.clone());
+        playVomit();
+      }
+    }
   }
 }
 
-// Shooting
-function shoot({ origin, dir }) {
-  raycaster.set(origin, dir);
-  raycaster.far = 80;
-  const targets = ducks.filter((d) => !d.userData.dead);
-  const hits = raycaster.intersectObjects(targets, true);
-
-  let end = origin.clone().addScaledVector(dir, 80);
-  if (hits.length) {
-    end = hits[0].point;
-    const duck = findDuck(hits[0].object);
-    if (duck && !duck.userData.dead) killDuck(duck);
-  }
-
-  setLine(tracer, origin, end);
-  tracer.visible = true;
-  tracerTimer = CONFIG.tracerDuration;
+// ---------- Vomit projectiles ----------
+function spawnVomit(origin, target) {
+  const dir = target.clone().sub(origin).normalize();
+  const mesh = new THREE.Mesh(vomitGeo, vomitMat);
+  mesh.position.copy(origin);
+  scene.add(mesh);
+  vomits.push({ mesh, dir, life: 8 });
 }
 
+function removeVomit(i) {
+  scene.remove(vomits[i].mesh);
+  vomits.splice(i, 1);
+}
+
+function updateVomits(dt) {
+  for (let i = vomits.length - 1; i >= 0; i--) {
+    const v = vomits[i];
+    v.mesh.position.addScaledVector(v.dir, CONFIG.vomitSpeed * dt);
+    v.life -= dt;
+    if (v.mesh.position.distanceTo(headPos) < CONFIG.hitRadius) {
+      damagePlayer();
+      removeVomit(i);
+    } else if (v.mesh.position.y <= 0) {
+      burst(new THREE.Vector3(v.mesh.position.x, 0, v.mesh.position.z), 8);
+      removeVomit(i);
+    } else if (v.life <= 0) {
+      removeVomit(i);
+    }
+  }
+}
+
+// ---------- Shooting ----------
 const tmpPos = new THREE.Vector3();
 const tmpQuat = new THREE.Quaternion();
 function getControllerAim() {
@@ -219,85 +546,69 @@ function getCameraAim() {
   };
 }
 
+function shoot({ origin, dir }) {
+  initAudio();
+  playShot();
+  muzzle.visible = true;
+  muzzleTimer = CONFIG.muzzleDuration;
+
+  raycaster.set(origin, dir);
+  raycaster.far = 80;
+  const targets = zombies.filter((z) => !z.dead).map((z) => z.group);
+  const hits = raycaster.intersectObjects(targets, true);
+
+  let end = origin.clone().addScaledVector(dir, 80);
+  if (hits.length) {
+    end = hits[0].point;
+    const z = findZombie(hits[0].object);
+    if (z && !z.dead) killZombie(z, hits[0].point);
+  }
+
+  setLine(tracer, origin, end);
+  tracer.visible = true;
+  tracerTimer = CONFIG.tracerDuration;
+}
+
 controller.addEventListener('selectstart', () => shoot(getControllerAim()));
 renderer.domElement.addEventListener('mousedown', () => {
   if (!renderer.xr.isPresenting) shoot(getCameraAim());
 });
 
-// Hunters fire at the player's head position at the end of the aim time.
-function spawnBullet(origin, target) {
-  const dir = target.clone().sub(origin).normalize();
-  const mesh = new THREE.Mesh(bulletGeo, bulletMat);
-  mesh.position.copy(origin);
-  scene.add(mesh);
-  bullets.push({ mesh, dir, life: 10 });
-}
-
-function updateHunter(h, dt) {
-  h.group.lookAt(headPos.x, 0, headPos.z);
-
-  if (!h.aiming) {
-    h.fireTimer -= dt;
-    if (h.fireTimer <= 0) {
-      h.aiming = true;
-      h.aimTimer = CONFIG.hunterAimTime;
-      h.fireTimer = CONFIG.hunterFireInterval;
-      h.line.visible = true;
-    }
-    return;
-  }
-
-  // The aim line follows the player while charging; the shot locks at the end.
-  setLine(h.line, h.eye, headPos);
-  h.aimTimer -= dt;
-  if (h.aimTimer <= 0) {
-    h.aiming = false;
-    h.line.visible = false;
-    spawnBullet(h.eye, headPos.clone());
-  }
-}
-
-function removeBullet(i) {
-  scene.remove(bullets[i].mesh);
-  bullets.splice(i, 1);
-}
-
-function updateBullets(dt) {
-  for (let i = bullets.length - 1; i >= 0; i--) {
-    const b = bullets[i];
-    b.mesh.position.addScaledVector(b.dir, CONFIG.bulletSpeed * dt);
-    b.life -= dt;
-    if (b.mesh.position.distanceTo(headPos) < CONFIG.hitRadius) {
-      damagePlayer(1);
-      removeBullet(i);
-    } else if (b.life <= 0) {
-      removeBullet(i);
-    }
-  }
-}
-
-function damagePlayer(amount) {
+// ---------- Player damage and restart ----------
+function damagePlayer() {
   if (gameOver) return;
-  health = Math.max(0, health - amount);
+  health = Math.max(0, health - 1);
+  playHurt();
+  flashAlpha = 0.55;
   if (health === 0) {
     gameOver = true;
     gameOverTimer = CONFIG.gameOverDelay;
-    for (const h of hunters) {
-      h.aiming = false;
-      h.line.visible = false;
+    for (const z of zombies) {
+      z.aiming = false;
+      z.line.visible = false;
     }
+  }
+}
+
+function clearWorld() {
+  for (let i = zombies.length - 1; i >= 0; i--) removeZombie(i);
+  for (let i = vomits.length - 1; i >= 0; i--) removeVomit(i);
+  for (let i = particles.length - 1; i >= 0; i--) {
+    scene.remove(particles[i].mesh);
+    particles.splice(i, 1);
   }
 }
 
 function restart() {
-  for (let i = ducks.length - 1; i >= 0; i--) removeDuck(i);
-  for (let i = bullets.length - 1; i >= 0; i--) removeBullet(i);
+  clearWorld();
   score = 0;
   health = CONFIG.maxHealth;
   gameOver = false;
   spawnTimer = 0;
+  flashAlpha = 0;
 }
 
+// ---------- HUD ----------
 // HUD drawn on a plane attached to the camera so it is visible in VR.
 const hudCanvas = document.createElement('canvas');
 hudCanvas.width = 512;
@@ -313,7 +624,7 @@ camera.add(hud);
 
 let hudText = '';
 function updateHud() {
-  const text = `Patos: ${score}   Vida: ${health}` + (gameOver ? '   ¡Te han abatido!' : '');
+  const text = `Zombis: ${score}   Vida: ${health}` + (gameOver ? '   ¡Te han vomitado!' : '');
   if (text === hudText) return;
   hudText = text;
   hudCtx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -326,7 +637,7 @@ function updateHud() {
   hudTexture.needsUpdate = true;
 }
 
-// Desktop test controls (arrows/WASD move, click shoots). Not used in VR.
+// ---------- Desktop test controls (arrows/WASD move, click shoots). Not used in VR. ----------
 const keys = new Set();
 addEventListener('keydown', (e) => keys.add(e.code));
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -347,6 +658,7 @@ addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+// ---------- Main loop ----------
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -360,19 +672,27 @@ renderer.setAnimationLoop(() => {
     if (gameOverTimer <= 0) restart();
   } else {
     spawnTimer -= dt;
-    if (spawnTimer <= 0 && aliveDucks() < CONFIG.maxDucks) {
-      spawnDuck();
-      spawnTimer = CONFIG.duckSpawnInterval;
+    if (spawnTimer <= 0 && aliveZombies() < CONFIG.maxZombies) {
+      spawnZombie();
+      spawnTimer = CONFIG.zombieSpawnInterval;
     }
-    for (const h of hunters) updateHunter(h, dt);
   }
 
-  updateDucks(dt, t);
-  updateBullets(dt);
+  updateZombies(dt, t);
+  updateVomits(dt);
+  updateParticles(dt);
 
   if (tracerTimer > 0) {
     tracerTimer -= dt;
     if (tracerTimer <= 0) tracer.visible = false;
+  }
+  if (muzzleTimer > 0) {
+    muzzleTimer -= dt;
+    if (muzzleTimer <= 0) muzzle.visible = false;
+  }
+  if (flashAlpha > 0) {
+    flashAlpha = Math.max(0, flashAlpha - dt * 1.8);
+    flashMat.opacity = flashAlpha;
   }
 
   updateHud();
