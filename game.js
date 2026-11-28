@@ -18,6 +18,9 @@ const CONFIG = {
   targetShots: 10,
   targetRoundPause: 2.5,
   targetDistance: 12,
+  cansCount: 10,
+  cansPause: 2.5,
+  canPoints: 10,
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -778,6 +781,7 @@ function shoot({ origin, dir }, gun) {
   gun.flash.visible = true;
   gun.timer = CONFIG.muzzleDuration;
   if (mode === 'target' && targetState !== 'active') return;
+  if (mode === 'cans' && cansState !== 'active') return;
 
   raycaster.set(origin, dir);
   raycaster.far = 80;
@@ -787,6 +791,12 @@ function shoot({ origin, dir }, gun) {
     const hits = raycaster.intersectObject(dianaDisc);
     if (hits.length) end = hits[0].point;
     registerTargetShot(hits[0]);
+  } else if (mode === 'cans') {
+    const hits = raycaster.intersectObjects(cans.filter((c) => !c.down).map((c) => c.body), false);
+    if (hits.length) {
+      end = hits[0].point;
+      knockCan(hits[0].object.userData.can);
+    }
   } else {
     const targets = zombies.filter((z) => !z.dead).map((z) => z.group);
     const hits = raycaster.intersectObjects(targets, true);
@@ -805,12 +815,12 @@ function shoot({ origin, dir }, gun) {
 controllers.forEach((ctrl, i) => ctrl.addEventListener('selectstart', () => {
   const aim = getGunAim(guns[i]);
   if (menuOpen) menuClick(aim);
-  else shoot(aim, guns[i]);
+  else if (!clickBack(aim)) shoot(aim, guns[i]);
 }));
 renderer.domElement.addEventListener('mousedown', () => {
   if (renderer.xr.isPresenting) return;
   if (menuOpen) menuClick(getCameraAim());
-  else shoot(getCameraAim(), guns[0]);
+  else if (!clickBack(getCameraAim())) shoot(getCameraAim(), guns[0]);
 });
 
 // ---------- Player damage and restart ----------
@@ -861,6 +871,7 @@ camera.add(hud);
 let hudKey = '';
 function updateHud() {
   hud.visible = !menuOpen;
+  backMesh.visible = !menuOpen;
   if (menuOpen) return;
   let line1;
   let line2 = '';
@@ -868,6 +879,9 @@ function updateHud() {
     line1 = `Ronda ${targetRound}   Tiros: ${targetShotsLeft}/${CONFIG.targetShots}   Puntos: ${targetTotal}`;
     if (targetState === 'ended') line2 = `Ronda terminada: ${targetRoundPts} puntos`;
     else if (targetLast !== null) line2 = `+${targetLast}`;
+  } else if (mode === 'cans') {
+    line1 = `Ronda ${cansRound}   Latas: ${cansDown}/${CONFIG.cansCount}   Puntos: ${cansTotal}`;
+    line2 = cansState === 'ended' ? '¡Todas derribadas!' : '';
   } else {
     line1 = `Zombis: ${score}   Vida: ${health}`;
     line2 = gameOver ? '¡Te han vomitado!' : '';
@@ -905,9 +919,10 @@ menuMesh.position.set(0, -0.05, -1.4);
 camera.add(menuMesh);
 
 const MENU_BUTTONS = [
-  { id: 'zombies', x: 120, y: 150, w: 784, h: 130, label: 'Modo 1: Zombis' },
-  { id: 'target', x: 120, y: 320, w: 784, h: 130, label: 'Modo 2: Diana (10 tiros por ronda)' },
-  { id: 'vomit', x: 120, y: 490, w: 784, h: 130 },
+  { id: 'zombies', x: 120, y: 115, w: 784, h: 110, label: 'Modo 1: Zombis' },
+  { id: 'target', x: 120, y: 245, w: 784, h: 110, label: 'Modo 2: Diana (10 tiros por ronda)' },
+  { id: 'cans', x: 120, y: 375, w: 784, h: 110, label: 'Modo 3: Latas (derriba las 10)' },
+  { id: 'vomit', x: 120, y: 505, w: 784, h: 110 },
 ];
 
 function drawMenu() {
@@ -959,6 +974,7 @@ function startMode(id) {
   menuOpen = false;
   menuMesh.visible = false;
   if (id === 'zombies') restart();
+  else if (id === 'cans') startCansGame();
   else startTargetGame();
 }
 
@@ -966,6 +982,7 @@ function openMenu() {
   if (menuOpen) return;
   clearWorld();
   if (dianaGroup) dianaGroup.visible = false;
+  cansGroup.visible = false;
   mode = null;
   menuOpen = true;
   menuMesh.visible = true;
@@ -1029,6 +1046,7 @@ function startTargetGame() {
   targetTotal = 0;
   resetTargetRound();
   placeDiana();
+  cansGroup.visible = false;
   dianaGroup.visible = true;
 }
 
@@ -1059,6 +1077,134 @@ function updateTarget(dt) {
   targetRound++;
   resetTargetRound();
   placeDiana();
+}
+
+// ---------- Cans mode: 10 cans on posts across the view, knock them all down ----------
+const canLabelTex = makeCanvasTexture(256, (g, s) => {
+  g.fillStyle = '#c9ced6';
+  g.fillRect(0, 0, s, s);
+  g.fillStyle = '#c0282d';
+  g.fillRect(0, s * 0.2, s, s * 0.45);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 56px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('LATA', s / 2, s / 2);
+  g.fillStyle = '#7a8290';
+  g.fillRect(0, 0, s, s * 0.05);
+  g.fillRect(0, s * 0.95, s, s * 0.05);
+});
+const canGeo = new THREE.CylinderGeometry(0.035, 0.033, 0.12, 24);
+const canMat = new THREE.MeshPhysicalMaterial({ map: canLabelTex, metalness: 0.5, roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.15, envMap, envMapIntensity: 1 });
+const cansGroup = new THREE.Group();
+cansGroup.visible = false;
+scene.add(cansGroup);
+
+const cans = [];
+let cansRound = 1;
+let cansDown = 0;
+let cansTotal = 0;
+let cansState = 'active'; // 'active' | 'ended' (all down, waiting before the next round)
+let cansTimer = 0;
+
+function spawnCans() {
+  for (const c of cans) cansGroup.remove(c.pivot, c.post);
+  cans.length = 0;
+  const spots = [];
+  while (spots.length < CONFIG.cansCount) {
+    const x = rand(-5, 5);
+    const y = rand(0.9, 2.5);
+    if (spots.some((p) => Math.hypot(p.x - x, p.y - y) < 0.45)) continue;
+    spots.push({ x, y });
+  }
+  for (const { x, y } of spots) {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, y, -CONFIG.targetDistance);
+    const body = new THREE.Mesh(canGeo, canMat);
+    body.position.y = 0.06;
+    pivot.add(body);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), gunMetal);
+    post.scale.y = y;
+    post.position.set(x, y / 2, -CONFIG.targetDistance);
+    const can = { pivot, body, post, down: false, falling: false, fall: 0, dir: Math.random() < 0.5 ? -1 : 1 };
+    body.userData.can = can;
+    cans.push(can);
+    cansGroup.add(pivot, post);
+  }
+}
+
+function startCansRound() {
+  cansDown = 0;
+  cansState = 'active';
+  spawnCans();
+}
+
+function startCansGame() {
+  cansRound = 1;
+  cansTotal = 0;
+  startCansRound();
+  dianaGroup.visible = false;
+  cansGroup.visible = true;
+}
+
+function knockCan(can) {
+  if (!can || can.down) return;
+  can.down = true;
+  can.falling = true;
+  cansDown++;
+  cansTotal += CONFIG.canPoints;
+  playZombieHit();
+  if (cansDown === CONFIG.cansCount) {
+    cansState = 'ended';
+    cansTimer = CONFIG.cansPause;
+  }
+}
+
+function updateCans(dt) {
+  for (const c of cans) {
+    if (!c.falling) continue;
+    c.fall = Math.min(1, c.fall + dt * 4);
+    c.pivot.rotation.z = c.dir * c.fall * (Math.PI / 2);
+    if (c.fall >= 1) c.falling = false;
+  }
+  if (cansState !== 'ended') return;
+  cansTimer -= dt;
+  if (cansTimer > 0) return;
+  cansRound++;
+  startCansRound();
+}
+
+// "Menú principal" button, fixed in the view. Shown in every game mode.
+const backCanvas = document.createElement('canvas');
+backCanvas.width = 512;
+backCanvas.height = 128;
+const backCtx = backCanvas.getContext('2d');
+backCtx.fillStyle = 'rgba(20, 28, 52, 0.92)';
+backCtx.fillRect(0, 0, 512, 128);
+backCtx.strokeStyle = '#7fa2ff';
+backCtx.lineWidth = 6;
+backCtx.strokeRect(3, 3, 506, 122);
+backCtx.fillStyle = '#ffffff';
+backCtx.font = 'bold 52px sans-serif';
+backCtx.textAlign = 'center';
+backCtx.textBaseline = 'middle';
+backCtx.fillText('MENÚ PRINCIPAL', 256, 66);
+const backTexture = new THREE.CanvasTexture(backCanvas);
+backTexture.colorSpace = THREE.SRGBColorSpace;
+const backMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.36, 0.09),
+  new THREE.MeshBasicMaterial({ map: backTexture, transparent: true })
+);
+backMesh.position.set(-0.45, -0.28, -0.8);
+camera.add(backMesh);
+
+// Returns true when the aim ray hits the menu button, and opens the menu.
+function clickBack({ origin, dir }) {
+  raycaster.set(origin, dir);
+  raycaster.far = 10;
+  if (!raycaster.intersectObject(backMesh).length) return false;
+  openMenu();
+  return true;
 }
 
 // ---------- Desktop test controls (arrows/WASD move, click shoots). Not used in VR. ----------
@@ -1103,6 +1249,8 @@ renderer.setAnimationLoop(() => {
       }
     }
     updateZombies(dt, t);
+  } else if (!menuOpen && mode === 'cans') {
+    updateCans(dt);
   } else if (!menuOpen) {
     updateTarget(dt);
   }
