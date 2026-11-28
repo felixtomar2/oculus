@@ -1,5 +1,6 @@
 import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
 import { VRButton } from 'https://unpkg.com/three@0.160.0/examples/jsm/webxr/VRButton.js';
+import { RoomEnvironment } from 'https://unpkg.com/three@0.160.0/examples/jsm/environments/RoomEnvironment.js';
 
 const CONFIG = {
   maxHealth: 5,
@@ -14,6 +15,9 @@ const CONFIG = {
   gameOverDelay: 5,
   tracerDuration: 0.05,
   muzzleDuration: 0.06,
+  targetShots: 10,
+  targetRoundPause: 2.5,
+  targetDistance: 12,
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -34,6 +38,8 @@ document.body.appendChild(VRButton.createButton(renderer));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05070f);
 scene.fog = new THREE.FogExp2(0x0a1020, 0.028);
+// Generated studio-style environment, used only for reflections and highlights on materials.
+const envMap = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 200);
 camera.position.set(0, 1.6, 0);
@@ -75,7 +81,7 @@ const groundTex = loadTexture('./assets/textures/hierba.png', 40);
 
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(200, 200),
-  new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 })
+  new THREE.MeshStandardMaterial({ map: groundTex, bumpMap: groundTex, bumpScale: 2, roughness: 0.9, envMap, envMapIntensity: 0.15 })
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -98,7 +104,7 @@ scene.add(moon);
 const moonGlow = new THREE.Sprite(
   new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending })
 );
-moonGlow.scale.set(40, 40, 1);
+moonGlow.scale.set(55, 55, 1);
 moonGlow.position.copy(moon.position);
 scene.add(moonGlow);
 
@@ -173,11 +179,11 @@ function setLine(line, a, b) {
 const controllers = [renderer.xr.getController(0), renderer.xr.getController(1)];
 const grips = [renderer.xr.getControllerGrip(0), renderer.xr.getControllerGrip(1)];
 
-const gunMetal = new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.85, roughness: 0.3 });
-const gunSteel = new THREE.MeshStandardMaterial({ color: 0x7a818a, metalness: 0.9, roughness: 0.25 });
-const gunPolymer = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.75 });
-const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1f1f24, roughness: 0.9 });
-const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x3d4a3a, roughness: 0.95 });
+const gunMetal = new THREE.MeshPhysicalMaterial({ color: 0x2b2e33, metalness: 0.9, roughness: 0.32, clearcoat: 0.5, clearcoatRoughness: 0.2, envMap, envMapIntensity: 1.4 });
+const gunSteel = new THREE.MeshPhysicalMaterial({ color: 0xa8b0ba, metalness: 1, roughness: 0.18, clearcoat: 0.8, clearcoatRoughness: 0.08, envMap, envMapIntensity: 1.6 });
+const gunPolymer = new THREE.MeshPhysicalMaterial({ color: 0x161616, roughness: 0.55, clearcoat: 0.4, clearcoatRoughness: 0.35, envMap, envMapIntensity: 0.6 });
+const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1f1f24, roughness: 0.6, envMap, envMapIntensity: 0.5 });
+const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x3d4a3a, roughness: 0.85, envMap, envMapIntensity: 0.3 });
 const muzzleFlashMat = new THREE.MeshBasicMaterial({ color: 0xffc04a });
 
 function makePistol() {
@@ -250,6 +256,9 @@ let gameOver = false;
 let gameOverTimer = 0;
 let spawnTimer = 0;
 let flashAlpha = 0;
+let mode = null; // 'zombies' | 'target' | null while the menu is open
+let menuOpen = true;
+let vomitEnabled = false;
 
 const tracer = makeLine(0xffff66);
 let tracerTimer = 0;
@@ -388,11 +397,11 @@ function playVomit() {
 }
 
 // ---------- Zombies ----------
-const skinMat = new THREE.MeshToonMaterial({ color: 0x8fb06a, emissive: 0x1d2b10 });
-const shirtMat = new THREE.MeshToonMaterial({ map: loadTexture('./assets/textures/tela.png', 2), emissive: 0x1a1410 });
-const pantsMat = new THREE.MeshToonMaterial({ color: 0x3d4766, emissive: 0x0c1019 });
-const bootMat = new THREE.MeshToonMaterial({ color: 0x1c1714 });
-const hairMat = new THREE.MeshToonMaterial({ color: 0x2a211b });
+const skinMat = new THREE.MeshStandardMaterial({ color: 0x8fb06a, emissive: 0x1d2b10, roughness: 0.55, envMap, envMapIntensity: 0.35 });
+const shirtMat = new THREE.MeshStandardMaterial({ map: loadTexture('./assets/textures/tela.png', 2), emissive: 0x1a1410, roughness: 0.85, envMap, envMapIntensity: 0.2 });
+const pantsMat = new THREE.MeshStandardMaterial({ color: 0x3d4766, emissive: 0x0c1019, roughness: 0.8 });
+const bootMat = new THREE.MeshStandardMaterial({ color: 0x1c1714, roughness: 0.5, envMap, envMapIntensity: 0.6 });
+const hairMat = new THREE.MeshStandardMaterial({ color: 0x2a211b, roughness: 0.6 });
 
 // Stylized zombie face drawn on canvas: sunken sockets, glowing eyes, torn mouth.
 function makeFaceTexture() {
@@ -486,7 +495,10 @@ const faceGeo = (() => {
   geo.computeVertexNormals();
   return geo;
 })();
-const faceMat = new THREE.MeshToonMaterial({
+const faceMat = new THREE.MeshStandardMaterial({
+  roughness: 0.6,
+  envMap,
+  envMapIntensity: 0.3,
   map: makeFaceTexture(),
   alphaTest: 0.5,
   polygonOffset: true,
@@ -622,7 +634,7 @@ function updateZombies(dt, t) {
     z.armR.rotation.x = -Math.PI / 2 + 0.08 * Math.cos(t * 3 + z.phase);
     z.group.position.y = Math.abs(swing) * 0.04;
 
-    if (gameOver) continue;
+    if (gameOver || !vomitEnabled) continue;
 
     const mouth = z.group.localToWorld(z.mouthLocal.clone());
     if (!z.aiming) {
@@ -692,21 +704,29 @@ function getCameraAim() {
 }
 
 function shoot({ origin, dir }, gun) {
+  if (menuOpen) return;
   initAudio();
   playShot();
   gun.flash.visible = true;
   gun.timer = CONFIG.muzzleDuration;
+  if (mode === 'target' && targetState !== 'active') return;
 
   raycaster.set(origin, dir);
   raycaster.far = 80;
-  const targets = zombies.filter((z) => !z.dead).map((z) => z.group);
-  const hits = raycaster.intersectObjects(targets, true);
-
   let end = origin.clone().addScaledVector(dir, 80);
-  if (hits.length) {
-    end = hits[0].point;
-    const z = findZombie(hits[0].object);
-    if (z && !z.dead) killZombie(z, hits[0].point);
+
+  if (mode === 'target') {
+    const hits = raycaster.intersectObject(dianaDisc);
+    if (hits.length) end = hits[0].point;
+    registerTargetShot(hits[0]);
+  } else {
+    const targets = zombies.filter((z) => !z.dead).map((z) => z.group);
+    const hits = raycaster.intersectObjects(targets, true);
+    if (hits.length) {
+      end = hits[0].point;
+      const z = findZombie(hits[0].object);
+      if (z && !z.dead) killZombie(z, hits[0].point);
+    }
   }
 
   setLine(tracer, origin, end);
@@ -714,9 +734,15 @@ function shoot({ origin, dir }, gun) {
   tracerTimer = CONFIG.tracerDuration;
 }
 
-controllers.forEach((ctrl, i) => ctrl.addEventListener('selectstart', () => shoot(getGunAim(guns[i]), guns[i])));
+controllers.forEach((ctrl, i) => ctrl.addEventListener('selectstart', () => {
+  const aim = getGunAim(guns[i]);
+  if (menuOpen) menuClick(aim);
+  else shoot(aim, guns[i]);
+}));
 renderer.domElement.addEventListener('mousedown', () => {
-  if (!renderer.xr.isPresenting) shoot(getCameraAim(), guns[0]);
+  if (renderer.xr.isPresenting) return;
+  if (menuOpen) menuClick(getCameraAim());
+  else shoot(getCameraAim(), guns[0]);
 });
 
 // ---------- Player damage and restart ----------
@@ -753,8 +779,8 @@ function restart() {
 // ---------- HUD ----------
 // HUD drawn on a plane attached to the camera so it is visible in VR.
 const hudCanvas = document.createElement('canvas');
-hudCanvas.width = 512;
-hudCanvas.height = 128;
+hudCanvas.width = 1024;
+hudCanvas.height = 256;
 const hudCtx = hudCanvas.getContext('2d');
 const hudTexture = new THREE.CanvasTexture(hudCanvas);
 const hud = new THREE.Mesh(
@@ -764,19 +790,207 @@ const hud = new THREE.Mesh(
 hud.position.set(0, 0.25, -0.8);
 camera.add(hud);
 
-let hudText = '';
+let hudKey = '';
 function updateHud() {
-  const text = `Zombis: ${score}   Vida: ${health}` + (gameOver ? '   ¡Te han vomitado!' : '');
-  if (text === hudText) return;
-  hudText = text;
-  hudCtx.fillStyle = 'rgba(0,0,0,0.5)';
-  hudCtx.fillRect(0, 0, 512, 128);
-  hudCtx.fillStyle = '#ffffff';
-  hudCtx.font = 'bold 38px sans-serif';
+  hud.visible = !menuOpen;
+  if (menuOpen) return;
+  let line1;
+  let line2 = '';
+  if (mode === 'target') {
+    line1 = `Ronda ${targetRound}   Tiros: ${targetShotsLeft}/${CONFIG.targetShots}   Puntos: ${targetTotal}`;
+    if (targetState === 'ended') line2 = `Ronda terminada: ${targetRoundPts} puntos`;
+    else if (targetLast !== null) line2 = `+${targetLast}`;
+  } else {
+    line1 = `Zombis: ${score}   Vida: ${health}`;
+    line2 = gameOver ? '¡Te han vomitado!' : '';
+  }
+  const key = `${line1}|${line2}`;
+  if (key === hudKey) return;
+  hudKey = key;
+  hudCtx.fillStyle = 'rgba(0,0,0,0.55)';
+  hudCtx.fillRect(0, 0, 1024, 256);
   hudCtx.textAlign = 'center';
   hudCtx.textBaseline = 'middle';
-  hudCtx.fillText(text, 256, 64);
+  hudCtx.fillStyle = '#ffffff';
+  hudCtx.font = 'bold 56px sans-serif';
+  hudCtx.fillText(line1, 512, 90);
+  hudCtx.fillStyle = '#ffe066';
+  hudCtx.font = 'bold 48px sans-serif';
+  hudCtx.fillText(line2, 512, 190);
   hudTexture.needsUpdate = true;
+}
+
+// ---------- Menu: mode select, shown at start, on Escape, or on grip ----------
+const MENU_W = 1024;
+const MENU_H = 720;
+const menuCanvas = document.createElement('canvas');
+menuCanvas.width = MENU_W;
+menuCanvas.height = MENU_H;
+const menuCtx = menuCanvas.getContext('2d');
+const menuTexture = new THREE.CanvasTexture(menuCanvas);
+menuTexture.colorSpace = THREE.SRGBColorSpace;
+const menuMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.6, 1.12),
+  new THREE.MeshBasicMaterial({ map: menuTexture, transparent: true })
+);
+menuMesh.position.set(0, -0.05, -1.4);
+camera.add(menuMesh);
+
+const MENU_BUTTONS = [
+  { id: 'zombies', x: 120, y: 150, w: 784, h: 130, label: 'Modo 1: Zombis' },
+  { id: 'target', x: 120, y: 320, w: 784, h: 130, label: 'Modo 2: Diana (10 tiros por ronda)' },
+  { id: 'vomit', x: 120, y: 490, w: 784, h: 130 },
+];
+
+function drawMenu() {
+  const g = menuCtx;
+  g.fillStyle = 'rgba(5, 8, 18, 0.94)';
+  g.fillRect(0, 0, MENU_W, MENU_H);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = '#e8ecff';
+  g.font = 'bold 62px sans-serif';
+  g.fillText('ZOMBIS - QUEST', MENU_W / 2, 70);
+  for (const btn of MENU_BUTTONS) {
+    g.fillStyle = btn.id === 'vomit' && vomitEnabled ? '#5a1f1f' : '#1d2a4a';
+    g.fillRect(btn.x, btn.y, btn.w, btn.h);
+    g.strokeStyle = '#7fa2ff';
+    g.lineWidth = 4;
+    g.strokeRect(btn.x, btn.y, btn.w, btn.h);
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 40px sans-serif';
+    const label = btn.id === 'vomit' ? `Vómito de zombis: ${vomitEnabled ? 'SÍ' : 'NO'}` : btn.label;
+    g.fillText(label, btn.x + btn.w / 2, btn.y + btn.h / 2);
+  }
+  g.fillStyle = '#aab4d4';
+  g.font = '32px sans-serif';
+  g.fillText('Apunta y pulsa el gatillo. Agarre o Esc: volver al menú.', MENU_W / 2, 680);
+  menuTexture.needsUpdate = true;
+}
+
+function menuClick({ origin, dir }) {
+  raycaster.set(origin, dir);
+  raycaster.far = 10;
+  const hit = raycaster.intersectObject(menuMesh)[0];
+  if (!hit) return;
+  const x = hit.uv.x * MENU_W;
+  const y = (1 - hit.uv.y) * MENU_H;
+  const btn = MENU_BUTTONS.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+  if (!btn) return;
+  if (btn.id === 'vomit') {
+    vomitEnabled = !vomitEnabled;
+    drawMenu();
+  } else {
+    startMode(btn.id);
+  }
+}
+
+function startMode(id) {
+  clearWorld();
+  mode = id;
+  menuOpen = false;
+  menuMesh.visible = false;
+  if (id === 'zombies') restart();
+  else startTargetGame();
+}
+
+function openMenu() {
+  if (menuOpen) return;
+  clearWorld();
+  if (dianaGroup) dianaGroup.visible = false;
+  mode = null;
+  menuOpen = true;
+  menuMesh.visible = true;
+  drawMenu();
+}
+
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape') openMenu();
+});
+controllers.forEach((ctrl) => ctrl.addEventListener('squeezestart', () => openMenu()));
+drawMenu();
+
+// ---------- Target mode: one diana, 10 shots per round, points accumulate ----------
+const dianaTex = makeCanvasTexture(512, (g, s) => {
+  const c = s / 2;
+  for (let i = 10; i >= 1; i--) {
+    g.beginPath();
+    g.arc(c, c, (c * i) / 10, 0, Math.PI * 2);
+    g.fillStyle = i >= 9 ? '#f4f4f4' : i >= 7 ? '#1c1c1c' : i >= 5 ? '#2f7fd6' : i >= 3 ? '#d6342f' : '#ffd23a';
+    g.fill();
+    g.strokeStyle = '#111';
+    g.lineWidth = 3;
+    g.stroke();
+  }
+});
+const dianaGroup = new THREE.Group();
+const dianaDisc = new THREE.Mesh(
+  new THREE.CircleGeometry(0.5, 48),
+  new THREE.MeshPhysicalMaterial({ map: dianaTex, roughness: 0.35, clearcoat: 0.7, clearcoatRoughness: 0.1, envMap, envMapIntensity: 0.8 })
+);
+const dianaPole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1, 8), gunMetal);
+dianaPole.position.z = -0.03;
+dianaGroup.add(dianaDisc, dianaPole);
+dianaGroup.visible = false;
+scene.add(dianaGroup);
+
+let targetRound = 1;
+let targetShotsLeft = CONFIG.targetShots;
+let targetTotal = 0;
+let targetRoundPts = 0;
+let targetLast = null;
+let targetState = 'active'; // 'active' | 'ended' (round finished, waiting before the next one)
+let targetTimer = 0;
+
+function placeDiana() {
+  const y = rand(1.1, 2.4);
+  dianaGroup.position.set(rand(-4, 4), y, -CONFIG.targetDistance);
+  dianaPole.scale.y = y;
+  dianaPole.position.y = -y / 2;
+}
+
+function resetTargetRound() {
+  targetShotsLeft = CONFIG.targetShots;
+  targetRoundPts = 0;
+  targetLast = null;
+  targetState = 'active';
+}
+
+function startTargetGame() {
+  targetRound = 1;
+  targetTotal = 0;
+  resetTargetRound();
+  placeDiana();
+  dianaGroup.visible = true;
+}
+
+// Ring 10 is the centre; outer ring scores 1. The disc UV radius is 0.5 at its edge.
+function dianaPoints(hit) {
+  const r = Math.hypot(hit.uv.x - 0.5, hit.uv.y - 0.5) / 0.5;
+  if (r > 1) return 0;
+  return Math.max(1, 10 - Math.floor(r * 10));
+}
+
+function registerTargetShot(hit) {
+  const pts = hit ? dianaPoints(hit) : 0;
+  targetShotsLeft--;
+  targetRoundPts += pts;
+  targetTotal += pts;
+  targetLast = pts;
+  if (pts > 0) playZombieHit();
+  if (targetShotsLeft === 0) {
+    targetState = 'ended';
+    targetTimer = CONFIG.targetRoundPause;
+  }
+}
+
+function updateTarget(dt) {
+  if (targetState !== 'ended') return;
+  targetTimer -= dt;
+  if (targetTimer > 0) return;
+  targetRound++;
+  resetTargetRound();
+  placeDiana();
 }
 
 // ---------- Desktop test controls (arrows/WASD move, click shoots). Not used in VR. ----------
@@ -809,18 +1023,21 @@ renderer.setAnimationLoop(() => {
 
   if (!renderer.xr.isPresenting) updateDesktopMove(dt);
 
-  if (gameOver) {
-    gameOverTimer -= dt;
-    if (gameOverTimer <= 0) restart();
-  } else {
-    spawnTimer -= dt;
-    if (spawnTimer <= 0 && aliveZombies() < CONFIG.maxZombies) {
-      spawnZombie();
-      spawnTimer = CONFIG.zombieSpawnInterval;
+  if (!menuOpen && mode === 'zombies') {
+    if (gameOver) {
+      gameOverTimer -= dt;
+      if (gameOverTimer <= 0) restart();
+    } else {
+      spawnTimer -= dt;
+      if (spawnTimer <= 0 && aliveZombies() < CONFIG.maxZombies) {
+        spawnZombie();
+        spawnTimer = CONFIG.zombieSpawnInterval;
+      }
     }
+    updateZombies(dt, t);
+  } else if (!menuOpen) {
+    updateTarget(dt);
   }
-
-  updateZombies(dt, t);
   updateVomits(dt);
   updateParticles(dt);
 
