@@ -224,6 +224,8 @@ function makeHand() {
 const guns = [];
 for (let i = 0; i < 2; i++) {
   const pistol = makePistol();
+  // The grip pose is tilted up by about 45°; this levels the barrel so shots go forward.
+  pistol.group.rotation.x = -Math.PI / 4;
   grips[i].add(pistol.group, makeHand());
   player.add(controllers[i], grips[i]);
   guns.push(pistol);
