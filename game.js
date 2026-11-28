@@ -432,82 +432,119 @@ const pantsMat = new THREE.MeshStandardMaterial({ color: 0x3d4766, emissive: 0x0
 const bootMat = new THREE.MeshStandardMaterial({ color: 0x1c1714, roughness: 0.5, envMap, envMapIntensity: 0.6 });
 const hairMat = new THREE.MeshStandardMaterial({ color: 0x2a211b, roughness: 0.6 });
 
-// Stylized zombie face drawn on canvas: sunken sockets, glowing eyes, torn mouth.
+// Original zombie face on canvas: grey mottled skin, sunken sockets, pale eyes, forehead wound, broken teeth.
 function makeFaceTexture() {
-  return makeCanvasTexture(256, (g, s) => {
+  return makeCanvasTexture(512, (g, s) => {
     const c = s / 2;
     g.beginPath();
     g.arc(c, c, c, 0, Math.PI * 2);
     g.clip();
-    const skin = g.createRadialGradient(c, c * 0.8, s * 0.1, c, c, c);
-    skin.addColorStop(0, '#a3c478');
-    skin.addColorStop(0.8, '#728f48');
-    skin.addColorStop(1, '#4a5f2e');
+
+    const skin = g.createRadialGradient(c, s * 0.4, s * 0.08, c, c, c);
+    skin.addColorStop(0, '#a9b98a');
+    skin.addColorStop(0.7, '#72854f');
+    skin.addColorStop(1, '#36452a');
     g.fillStyle = skin;
     g.fillRect(0, 0, s, s);
 
-    g.fillStyle = '#1e1a12';
-    for (const x of [0.35, 0.65]) {
+    for (let i = 0; i < 160; i++) {
+      const dark = i % 3 !== 0;
+      g.fillStyle = dark ? 'rgba(40, 52, 30, 0.22)' : 'rgba(200, 200, 140, 0.16)';
       g.beginPath();
-      g.ellipse(s * x, s * 0.42, s * 0.12, s * 0.085, 0, 0, Math.PI * 2);
+      g.ellipse(Math.random() * s, Math.random() * s, s * (0.01 + Math.random() * 0.04), s * (0.01 + Math.random() * 0.03), Math.random() * Math.PI, 0, Math.PI * 2);
       g.fill();
-      g.fillStyle = '#ffe066';
-      g.beginPath();
-      g.ellipse(s * x, s * 0.43, s * 0.06, s * 0.035, 0, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#140c02';
-      g.beginPath();
-      g.arc(s * x, s * 0.43, s * 0.015, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#1e1a12';
     }
 
-    g.strokeStyle = '#1a140c';
-    g.lineWidth = s * 0.025;
+    g.strokeStyle = 'rgba(60, 25, 70, 0.45)';
+    g.lineWidth = s * 0.006;
+    for (const [x0, y0, x1, y1] of [[0.12, 0.5, 0.26, 0.42], [0.88, 0.52, 0.74, 0.44], [0.3, 0.84, 0.42, 0.72]]) {
+      g.beginPath();
+      g.moveTo(s * x0, s * y0);
+      g.quadraticCurveTo(s * (x0 + x1) / 2 * 1.02, s * (y0 + y1) / 2, s * x1, s * y1);
+      g.stroke();
+    }
+
+    for (const x of [0.34, 0.66]) {
+      g.fillStyle = 'rgba(40, 30, 60, 0.55)';
+      g.beginPath();
+      g.ellipse(s * x, s * 0.52, s * 0.13, s * 0.06, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#0d0905';
+      g.beginPath();
+      g.ellipse(s * x, s * 0.43, s * 0.135, s * 0.09, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#d9d3a4';
+      g.beginPath();
+      g.ellipse(s * x, s * 0.43, s * 0.058, s * 0.04, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = 'rgba(120, 110, 60, 0.7)';
+      g.beginPath();
+      g.arc(s * x, s * 0.435, s * 0.02, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#1a1410';
+      g.lineWidth = s * 0.012;
+      g.beginPath();
+      g.ellipse(s * x, s * 0.43, s * 0.135, s * 0.09, 0, Math.PI * 1.1, Math.PI * 1.9);
+      g.stroke();
+    }
+
+    g.strokeStyle = '#2a1a10';
+    g.lineWidth = s * 0.02;
     g.lineCap = 'round';
     g.beginPath();
-    g.moveTo(s * 0.25, s * 0.31);
-    g.lineTo(s * 0.46, s * 0.36);
-    g.moveTo(s * 0.75, s * 0.31);
-    g.lineTo(s * 0.54, s * 0.36);
+    g.moveTo(s * 0.2, s * 0.28);
+    g.lineTo(s * 0.44, s * 0.31);
+    g.moveTo(s * 0.8, s * 0.28);
+    g.lineTo(s * 0.56, s * 0.31);
     g.stroke();
 
-    g.fillStyle = '#2b3a1a';
+    g.fillStyle = '#2a1e12';
     g.beginPath();
-    g.ellipse(s * 0.5, s * 0.53, s * 0.02, s * 0.03, 0, 0, Math.PI * 2);
+    g.moveTo(s * 0.46, s * 0.5);
+    g.lineTo(s * 0.5, s * 0.6);
+    g.lineTo(s * 0.54, s * 0.5);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#120a06';
+    g.beginPath();
+    g.ellipse(s * 0.47, s * 0.6, s * 0.012, s * 0.008, 0, 0, Math.PI * 2);
+    g.ellipse(s * 0.53, s * 0.6, s * 0.012, s * 0.008, 0, 0, Math.PI * 2);
     g.fill();
 
-    g.strokeStyle = 'rgba(70, 20, 60, 0.6)';
+    g.strokeStyle = '#8a1c1c';
+    g.lineWidth = s * 0.03;
+    g.beginPath();
+    g.moveTo(s * 0.5, s * 0.1);
+    g.lineTo(s * 0.58, s * 0.2);
+    g.lineTo(s * 0.54, s * 0.26);
+    g.stroke();
+    g.strokeStyle = 'rgba(200, 180, 150, 0.5)';
     g.lineWidth = s * 0.008;
     g.beginPath();
-    g.moveTo(s * 0.15, s * 0.6);
-    g.quadraticCurveTo(s * 0.25, s * 0.55, s * 0.3, s * 0.65);
-    g.moveTo(s * 0.85, s * 0.6);
-    g.quadraticCurveTo(s * 0.75, s * 0.55, s * 0.7, s * 0.65);
+    g.moveTo(s * 0.47, s * 0.12);
+    g.lineTo(s * 0.55, s * 0.22);
     g.stroke();
 
-    g.fillStyle = '#3a0808';
+    g.fillStyle = '#2a0404';
     g.beginPath();
-    g.ellipse(s * 0.5, s * 0.7, s * 0.2, s * 0.085, 0, 0, Math.PI * 2);
+    g.ellipse(s * 0.5, s * 0.72, s * 0.19, s * 0.09, 0, 0, Math.PI * 2);
     g.fill();
-    g.fillStyle = '#d8d2b0';
-    for (let i = 0; i < 5; i++) {
-      const x = s * (0.36 + i * 0.07);
-      g.fillRect(x, s * 0.65, s * 0.04, s * 0.04);
-      g.fillRect(x, s * 0.73, s * 0.04, s * 0.04);
+    for (let i = 0; i < 6; i++) {
+      const x = s * (0.34 + i * 0.065);
+      const h = s * (0.035 + Math.random() * 0.035);
+      g.fillStyle = Math.random() < 0.3 ? '#6b5a2e' : '#cfc39a';
+      g.fillRect(x, s * 0.66, s * 0.045, h);
     }
-
-    g.strokeStyle = '#2a2218';
-    g.lineWidth = s * 0.01;
-    g.setLineDash([s * 0.02, s * 0.012]);
+    g.fillStyle = '#7a0e0e';
     g.beginPath();
-    g.moveTo(s * 0.7, s * 0.52);
-    g.lineTo(s * 0.86, s * 0.6);
-    g.stroke();
-    g.setLineDash([]);
-
-    g.fillStyle = '#5a0a0a';
-    g.fillRect(s * 0.36, s * 0.8, s * 0.03, s * 0.1);
+    g.moveTo(s * 0.33, s * 0.66);
+    g.lineTo(s * 0.31, s * 0.84);
+    g.lineTo(s * 0.35, s * 0.84);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#5a0808';
+    g.fillRect(s * 0.66, s * 0.74, s * 0.012, s * 0.22);
+    g.fillRect(s * 0.61, s * 0.82, s * 0.012, s * 0.14);
   });
 }
 
