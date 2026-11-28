@@ -177,18 +177,17 @@ const controller = renderer.xr.getController(0);
 const grip = renderer.xr.getControllerGrip(0);
 player.add(controller, grip);
 
-const gunMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, metalness: 0.6, roughness: 0.35 });
-const gun = new THREE.Group();
-const gunBody = box(0.06, 0.08, 0.24, gunMat);
-gunBody.position.z = -0.12;
-const gunHandle = box(0.05, 0.12, 0.06, gunMat);
-gunHandle.position.set(0, -0.08, -0.02);
-gunHandle.rotation.x = 0.3;
-gun.add(gunBody, gunHandle);
+const gunTex = new THREE.TextureLoader().load('./pistola.jpg');
+gunTex.colorSpace = THREE.SRGBColorSpace;
+const gun = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.3, 0.2),
+  new THREE.MeshBasicMaterial({ map: gunTex, side: THREE.DoubleSide })
+);
+gun.position.set(0, 0, -0.14);
 grip.add(gun);
 
 const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb040 }));
-muzzle.position.set(0, 0.01, -0.26);
+muzzle.position.set(0, 0.01, -0.3);
 muzzle.visible = false;
 grip.add(muzzle);
 
@@ -355,10 +354,10 @@ function playVomit() {
 }
 
 // ---------- Zombies ----------
-const skinMat = new THREE.MeshStandardMaterial({ color: 0x7a9a5a, roughness: 0.85 });
-const shirtMat = new THREE.MeshStandardMaterial({ color: 0x3b2f2a, roughness: 0.95 });
-const pantsMat = new THREE.MeshStandardMaterial({ color: 0x23293a, roughness: 0.95 });
-const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 1 });
+const skinMat = new THREE.MeshStandardMaterial({ color: 0xa9c98a, emissive: 0x2a3d18, roughness: 0.8 });
+const shirtMat = new THREE.MeshStandardMaterial({ color: 0x7a6a5e, emissive: 0x1a1410, roughness: 0.9 });
+const pantsMat = new THREE.MeshStandardMaterial({ color: 0x4a5673, emissive: 0x101520, roughness: 0.9 });
+const hairMat = new THREE.MeshStandardMaterial({ color: 0x3a2e24, roughness: 1 });
 const eyeMat = new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffaa00, emissiveIntensity: 2 });
 const mouthMat = new THREE.MeshStandardMaterial({ color: 0x2a0a0a });
 const hairGeo = cachedGeo('hair', () => new THREE.SphereGeometry(0.18, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5));
@@ -411,7 +410,6 @@ function makeZombie(x, dir, zPos) {
     fireTimer: rand(1, CONFIG.spitInterval),
     aiming: false,
     aimTimer: 0,
-    line: makeLine(0x66ff66),
     dead: false,
     fall: 0,
   };
@@ -430,9 +428,7 @@ function spawnZombie() {
 
 function removeZombie(i) {
   const z = zombies[i];
-  scene.remove(z.group, z.line);
-  z.line.geometry.dispose();
-  z.line.material.dispose();
+  scene.remove(z.group);
   zombies.splice(i, 1);
 }
 
@@ -446,7 +442,6 @@ function killZombie(z, point) {
   z.dead = true;
   z.fall = 0;
   z.aiming = false;
-  z.line.visible = false;
   score++;
   playZombieHit();
   burst(point, 16);
@@ -484,14 +479,11 @@ function updateZombies(dt, t) {
         z.aiming = true;
         z.aimTimer = CONFIG.spitAimTime;
         z.fireTimer = CONFIG.spitInterval;
-        z.line.visible = true;
       }
     } else {
-      setLine(z.line, mouth, headPos);
       z.aimTimer -= dt;
       if (z.aimTimer <= 0) {
         z.aiming = false;
-        z.line.visible = false;
         spawnVomit(mouth, headPos.clone());
         playVomit();
       }
@@ -583,10 +575,7 @@ function damagePlayer() {
   if (health === 0) {
     gameOver = true;
     gameOverTimer = CONFIG.gameOverDelay;
-    for (const z of zombies) {
-      z.aiming = false;
-      z.line.visible = false;
-    }
+    for (const z of zombies) z.aiming = false;
   }
 }
 
