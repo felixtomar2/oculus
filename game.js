@@ -21,6 +21,8 @@ const CONFIG = {
   cansCount: 10,
   cansPause: 2.5,
   canPoints: 10,
+  cansMinDistance: 6,
+  cansMaxDistance: 16,
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -815,12 +817,12 @@ function shoot({ origin, dir }, gun) {
 controllers.forEach((ctrl, i) => ctrl.addEventListener('selectstart', () => {
   const aim = getGunAim(guns[i]);
   if (menuOpen) menuClick(aim);
-  else if (!clickBack(aim)) shoot(aim, guns[i]);
+  else if (!clickHudButton(aim)) shoot(aim, guns[i]);
 }));
 renderer.domElement.addEventListener('mousedown', () => {
   if (renderer.xr.isPresenting) return;
   if (menuOpen) menuClick(getCameraAim());
-  else if (!clickBack(getCameraAim())) shoot(getCameraAim(), guns[0]);
+  else if (!clickHudButton(getCameraAim())) shoot(getCameraAim(), guns[0]);
 });
 
 // ---------- Player damage and restart ----------
@@ -871,7 +873,7 @@ camera.add(hud);
 let hudKey = '';
 function updateHud() {
   hud.visible = !menuOpen;
-  backMesh.visible = !menuOpen;
+  for (const b of hudButtons) b.mesh.visible = !menuOpen && b.visible();
   if (menuOpen) return;
   let line1;
   let line2 = '';
@@ -1112,20 +1114,23 @@ function spawnCans() {
   cans.length = 0;
   const spots = [];
   while (spots.length < CONFIG.cansCount) {
-    const x = rand(-5, 5);
-    const y = rand(0.9, 2.5);
-    if (spots.some((p) => Math.hypot(p.x - x, p.y - y) < 0.45)) continue;
-    spots.push({ x, y });
+    // Screen-space position (x/distance, y/distance) keeps cans from overlapping on screen.
+    const d = rand(CONFIG.cansMinDistance, CONFIG.cansMaxDistance);
+    const sx = rand(-0.45, 0.45);
+    const y = rand(0.8, 2.5);
+    const sy = y / d;
+    if (spots.some((p) => Math.hypot(p.sx - sx, p.sy - sy) < 0.05)) continue;
+    spots.push({ x: sx * d, y, z: -d, sx, sy });
   }
-  for (const { x, y } of spots) {
+  for (const { x, y, z } of spots) {
     const pivot = new THREE.Group();
-    pivot.position.set(x, y, -CONFIG.targetDistance);
+    pivot.position.set(x, y, z);
     const body = new THREE.Mesh(canGeo, canMat);
     body.position.y = 0.06;
     pivot.add(body);
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), gunMetal);
     post.scale.y = y;
-    post.position.set(x, y / 2, -CONFIG.targetDistance);
+    post.position.set(x, y / 2, z);
     const can = { pivot, body, post, down: false, falling: false, fall: 0, dir: Math.random() < 0.5 ? -1 : 1 };
     body.userData.can = can;
     cans.push(can);
@@ -1174,37 +1179,52 @@ function updateCans(dt) {
   startCansRound();
 }
 
-// "Menú principal" button, fixed in the view. Shown in every game mode.
-const backCanvas = document.createElement('canvas');
-backCanvas.width = 512;
-backCanvas.height = 128;
-const backCtx = backCanvas.getContext('2d');
-backCtx.fillStyle = 'rgba(20, 28, 52, 0.92)';
-backCtx.fillRect(0, 0, 512, 128);
-backCtx.strokeStyle = '#7fa2ff';
-backCtx.lineWidth = 6;
-backCtx.strokeRect(3, 3, 506, 122);
-backCtx.fillStyle = '#ffffff';
-backCtx.font = 'bold 52px sans-serif';
-backCtx.textAlign = 'center';
-backCtx.textBaseline = 'middle';
-backCtx.fillText('MENÚ PRINCIPAL', 256, 66);
-const backTexture = new THREE.CanvasTexture(backCanvas);
-backTexture.colorSpace = THREE.SRGBColorSpace;
-const backMesh = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.36, 0.09),
-  new THREE.MeshBasicMaterial({ map: backTexture, transparent: true })
-);
-backMesh.position.set(-0.45, -0.28, -0.8);
-camera.add(backMesh);
+// HUD buttons, fixed in the view. Each one is clickable only while its `visible` check passes.
+function makeHudButton(label, x) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(20, 28, 52, 0.92)';
+  g.fillRect(0, 0, 512, 128);
+  g.strokeStyle = '#7fa2ff';
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, 506, 122);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 48px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(label, 256, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.36, 0.09),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true })
+  );
+  mesh.position.set(x, -0.28, -0.8);
+  camera.add(mesh);
+  return mesh;
+}
 
-// Returns true when the aim ray hits the menu button, and opens the menu.
-function clickBack({ origin, dir }) {
+const backMesh = makeHudButton('MENÚ PRINCIPAL', -0.45);
+const regenMesh = makeHudButton('NUEVAS POSICIONES', 0.45);
+const hudButtons = [
+  { mesh: backMesh, visible: () => true, action: () => openMenu() },
+  { mesh: regenMesh, visible: () => mode === 'cans', action: () => startCansRound() },
+];
+
+// Runs the action of the first visible HUD button hit by the aim ray.
+function clickHudButton({ origin, dir }) {
   raycaster.set(origin, dir);
   raycaster.far = 10;
-  if (!raycaster.intersectObject(backMesh).length) return false;
-  openMenu();
-  return true;
+  for (const b of hudButtons) {
+    if (!b.mesh.visible) continue;
+    if (raycaster.intersectObject(b.mesh).length) {
+      b.action();
+      return true;
+    }
+  }
+  return false;
 }
 
 // ---------- Desktop test controls (arrows/WASD move, click shoots). Not used in VR. ----------
