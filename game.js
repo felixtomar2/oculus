@@ -21,6 +21,7 @@ const CONFIG = {
   cansCount: 10,
   cansPause: 2.5,
   canPoints: 10,
+  unicornChance: 0.35,
   cansMinDistance: 6,
   cansMaxDistance: 16,
 };
@@ -53,7 +54,8 @@ const player = new THREE.Group();
 player.add(camera);
 scene.add(player);
 
-scene.add(new THREE.HemisphereLight(0x33466e, 0x0a0f08, 0.8));
+const hemiLight = new THREE.HemisphereLight(0x33466e, 0x0a0f08, 0.8);
+scene.add(hemiLight);
 const moonLight = new THREE.DirectionalLight(0xa9c4ff, 1.4);
 moonLight.position.set(-15, 30, -20);
 moonLight.target.position.set(0, 0, -15);
@@ -122,7 +124,22 @@ for (let i = 0; i < 1500; i++) {
 }
 const starGeo = new THREE.BufferGeometry();
 starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
-scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.9, sizeAttenuation: false, fog: false })));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.9, sizeAttenuation: false, fog: false }));
+scene.add(stars);
+
+// Night (default) or day lighting for the zombies mode. Moon, stars and sun share the directional light.
+function applyTimeOfDay(day) {
+  scene.background.set(day ? 0x8fcaf0 : 0x05070f);
+  scene.fog.color.set(day ? 0xbfe2f5 : 0x0a1020);
+  scene.fog.density = day ? 0.012 : 0.028;
+  hemiLight.color.set(day ? 0xdcefff : 0x33466e);
+  hemiLight.groundColor.set(day ? 0x4f6b2a : 0x0a0f08);
+  hemiLight.intensity = day ? 1.4 : 0.8;
+  moonLight.color.set(day ? 0xfff1d6 : 0xa9c4ff);
+  moonLight.intensity = day ? 2.6 : 1.4;
+  moonLight.position.set(...(day ? [20, 35, 10] : [-15, 30, -20]));
+  moon.visible = moonGlow.visible = stars.visible = !day;
+}
 
 // ---------- Scenery ----------
 const stoneMat = new THREE.MeshStandardMaterial({ map: loadTexture('./assets/textures/piedra.png'), roughness: 0.95 });
@@ -295,6 +312,7 @@ let flashAlpha = 0;
 let mode = null; // 'zombies' | 'target' | null while the menu is open
 let menuOpen = true;
 let vomitEnabled = false;
+let dayTime = false; // zombies mode only; other modes always use the night scene
 
 const tracer = makeLine(0xffff66);
 let tracerTimer = 0;
@@ -438,6 +456,13 @@ const shirtMat = new THREE.MeshStandardMaterial({ map: loadTexture('./assets/tex
 const pantsMat = new THREE.MeshStandardMaterial({ color: 0x3d4766, emissive: 0x0c1019, roughness: 0.8 });
 const bootMat = new THREE.MeshStandardMaterial({ color: 0x1c1714, roughness: 0.5, envMap, envMapIntensity: 0.6 });
 const hairMat = new THREE.MeshStandardMaterial({ color: 0x2a211b, roughness: 0.6 });
+const uniSkinMat = new THREE.MeshStandardMaterial({ color: 0xd8c2ee, emissive: 0x2a1a40, roughness: 0.5, envMap, envMapIntensity: 0.4 });
+const uniShirtMat = new THREE.MeshStandardMaterial({ color: 0xf7b8df, emissive: 0x3a1430, roughness: 0.7 });
+const uniPantsMat = new THREE.MeshStandardMaterial({ color: 0x6d4fa6, emissive: 0x1a0f2e, roughness: 0.7 });
+const uniManeMat = new THREE.MeshStandardMaterial({ color: 0xe0479e, emissive: 0x4a0f2e, roughness: 0.4, envMap, envMapIntensity: 0.6 });
+const uniHornMat = new THREE.MeshPhysicalMaterial({ color: 0xffe08a, metalness: 0.6, roughness: 0.25, emissive: 0x3a2a00, envMap, envMapIntensity: 1.2 });
+const ZOMBIE_MATS = { skin: skinMat, shirt: shirtMat, pants: pantsMat, boot: bootMat, hair: hairMat };
+const UNICORN_MATS = { skin: uniSkinMat, shirt: uniShirtMat, pants: uniPantsMat, boot: bootMat, hair: uniManeMat };
 
 // Original zombie face on canvas: grey mottled skin, sunken sockets, pale eyes, forehead wound, broken teeth.
 function makeFaceTexture() {
@@ -592,6 +617,9 @@ const Z = {
   thigh: new THREE.CylinderGeometry(0.08, 0.06, 0.42, 8),
   shin: new THREE.CylinderGeometry(0.06, 0.05, 0.4, 8),
   foot: new THREE.BoxGeometry(0.13, 0.09, 0.27),
+  horn: new THREE.ConeGeometry(0.035, 0.34, 10),
+  mane: new THREE.SphereGeometry(0.2, 12, 8),
+  tail: new THREE.SphereGeometry(0.1, 10, 8),
 };
 
 function part(geo, mat, x, y, z = 0) {
@@ -607,29 +635,38 @@ function limb(px, py, pieces) {
   return pivot;
 }
 
-function makeZombie(x, dir, zPos) {
+function makeZombie(x, dir, zPos, unicorn = false) {
+  const M = unicorn ? UNICORN_MATS : ZOMBIE_MATS;
   const g = new THREE.Group();
-  const torso = part(Z.torso, shirtMat, 0, 1.2);
+  const torso = part(Z.torso, M.shirt, 0, 1.2);
   torso.scale.z = 0.7;
-  const pelvis = part(Z.pelvis, pantsMat, 0, 0.86);
+  const pelvis = part(Z.pelvis, M.pants, 0, 0.86);
   pelvis.scale.z = 0.7;
-  const neck = part(Z.neck, skinMat, 0, 1.58);
-  const head = part(Z.head, skinMat, 0, 1.72);
+  const neck = part(Z.neck, M.skin, 0, 1.58);
+  const head = part(Z.head, M.skin, 0, 1.72);
   const face = part(faceGeo, faceMat, 0, 1.72);
-  const hair = part(hairGeo, hairMat, 0, 1.76);
+  const hair = part(hairGeo, M.hair, 0, 1.76);
 
   const hand = () => {
-    const h = part(Z.hand, skinMat, 0, -0.66);
+    const h = part(Z.hand, M.skin, 0, -0.66);
     h.scale.set(1, 1.4, 0.7);
     return h;
   };
-  const armL = limb(-0.25, 1.45, [part(Z.joint, shirtMat, 0, 0), part(Z.armUp, shirtMat, 0, -0.16), part(Z.armLow, skinMat, 0, -0.47), hand()]);
-  const armR = limb(0.25, 1.45, [part(Z.joint, shirtMat, 0, 0), part(Z.armUp, shirtMat, 0, -0.16), part(Z.armLow, skinMat, 0, -0.47), hand()]);
+  const armL = limb(-0.25, 1.45, [part(Z.joint, M.shirt, 0, 0), part(Z.armUp, M.shirt, 0, -0.16), part(Z.armLow, M.skin, 0, -0.47), hand()]);
+  const armR = limb(0.25, 1.45, [part(Z.joint, M.shirt, 0, 0), part(Z.armUp, M.shirt, 0, -0.16), part(Z.armLow, M.skin, 0, -0.47), hand()]);
   armL.rotation.x = -Math.PI / 2;
   armR.rotation.x = -Math.PI / 2;
-  const legL = limb(-0.12, 0.86, [part(Z.joint, pantsMat, 0, 0), part(Z.thigh, pantsMat, 0, -0.21), part(Z.shin, pantsMat, 0, -0.62), part(Z.foot, bootMat, 0, -0.815, 0.05)]);
-  const legR = limb(0.12, 0.86, [part(Z.joint, pantsMat, 0, 0), part(Z.thigh, pantsMat, 0, -0.21), part(Z.shin, pantsMat, 0, -0.62), part(Z.foot, bootMat, 0, -0.815, 0.05)]);
+  const legL = limb(-0.12, 0.86, [part(Z.joint, M.pants, 0, 0), part(Z.thigh, M.pants, 0, -0.21), part(Z.shin, M.pants, 0, -0.62), part(Z.foot, M.boot, 0, -0.815, 0.05)]);
+  const legR = limb(0.12, 0.86, [part(Z.joint, M.pants, 0, 0), part(Z.thigh, M.pants, 0, -0.21), part(Z.shin, M.pants, 0, -0.62), part(Z.foot, M.boot, 0, -0.815, 0.05)]);
   g.add(torso, pelvis, neck, head, face, hair, armL, armR, legL, legR);
+  if (unicorn) {
+    const horn = part(Z.horn, uniHornMat, 0, 2.02, 0.02);
+    const mane = part(Z.mane, M.hair, 0, 1.7, -0.1);
+    mane.scale.set(0.95, 1.25, 0.8);
+    const tail = part(Z.tail, M.hair, 0, 1.2, -0.3);
+    tail.scale.set(1, 2.4, 1);
+    g.add(horn, mane, tail);
+  }
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   g.position.set(x, 0, zPos);
   scene.add(g);
@@ -660,7 +697,8 @@ function aliveZombies() {
 
 function spawnZombie() {
   const side = Math.random() < 0.5 ? 1 : -1;
-  zombies.push(makeZombie(-side * CONFIG.zombieSpawnX, side, rand(-25, -12)));
+  const unicorn = Math.random() < CONFIG.unicornChance;
+  zombies.push(makeZombie(-side * CONFIG.zombieSpawnX, side, rand(-25, -12), unicorn));
 }
 
 function removeZombie(i) {
@@ -921,10 +959,11 @@ menuMesh.position.set(0, -0.05, -1.4);
 camera.add(menuMesh);
 
 const MENU_BUTTONS = [
-  { id: 'zombies', x: 120, y: 115, w: 784, h: 110, label: 'Modo 1: Zombis' },
-  { id: 'target', x: 120, y: 245, w: 784, h: 110, label: 'Modo 2: Diana (10 tiros por ronda)' },
-  { id: 'cans', x: 120, y: 375, w: 784, h: 110, label: 'Modo 3: Latas (derriba las 10)' },
-  { id: 'vomit', x: 120, y: 505, w: 784, h: 110 },
+  { id: 'zombies', x: 120, y: 105, w: 784, h: 90, label: 'Modo 1: Zombis' },
+  { id: 'target', x: 120, y: 210, w: 784, h: 90, label: 'Modo 2: Diana (10 tiros por ronda)' },
+  { id: 'cans', x: 120, y: 315, w: 784, h: 90, label: 'Modo 3: Latas (derriba las 10)' },
+  { id: 'daynight', x: 120, y: 420, w: 784, h: 90 },
+  { id: 'vomit', x: 120, y: 525, w: 784, h: 90 },
 ];
 
 function drawMenu() {
@@ -944,7 +983,9 @@ function drawMenu() {
     g.strokeRect(btn.x, btn.y, btn.w, btn.h);
     g.fillStyle = '#ffffff';
     g.font = 'bold 40px sans-serif';
-    const label = btn.id === 'vomit' ? `Vómito de zombis: ${vomitEnabled ? 'SÍ' : 'NO'}` : btn.label;
+    const label = btn.id === 'vomit' ? `Vómito de zombis: ${vomitEnabled ? 'SÍ' : 'NO'}`
+      : btn.id === 'daynight' ? `Ambiente de zombis: ${dayTime ? 'DÍA' : 'NOCHE'}`
+      : btn.label;
     g.fillText(label, btn.x + btn.w / 2, btn.y + btn.h / 2);
   }
   g.fillStyle = '#aab4d4';
@@ -965,6 +1006,9 @@ function menuClick({ origin, dir }) {
   if (btn.id === 'vomit') {
     vomitEnabled = !vomitEnabled;
     drawMenu();
+  } else if (btn.id === 'daynight') {
+    dayTime = !dayTime;
+    drawMenu();
   } else {
     startMode(btn.id);
   }
@@ -975,6 +1019,7 @@ function startMode(id) {
   mode = id;
   menuOpen = false;
   menuMesh.visible = false;
+  applyTimeOfDay(id === 'zombies' && dayTime);
   if (id === 'zombies') restart();
   else if (id === 'cans') startCansGame();
   else startTargetGame();
